@@ -1,6 +1,25 @@
 # Biblioteca
 
-Gestor de catálogo (libros, juegos de mesa, películas, música y videojuegos) inspirado en Libib.
+Gestor de catálogo inspirado en Libib, organizado en tres grupos: **Librería**, **Juegos de mesa** y **Videojuegos**.
+
+- **Menú superior:** los tres grupos. A la derecha, la rueda ⚙ abre los ajustes (copias de seguridad y usuarios de préstamo, comunes a todos los grupos).
+- **Menú lateral de cada grupo:** Catálogo, Añadir ítems, Colecciones, Préstamos y Panel. Todo lo que se añade en un grupo es de su tipo.
+- **Colecciones:** cada una pertenece a un grupo y solo contiene ítems de ese tipo. Cada grupo conserva al menos una.
+- **Librería:** en lugar de colecciones tiene cuatro colecciones predefinidas según el estado de lectura: **Quiero leer**, **Leyendo**, **Leído** y **Abandonado**. Cada una se puede filtrar por etiquetas y ordenar por título, autor, publicación original, nº de páginas, fecha añadido, inicio o fin de lectura.
+  - **Estado de lectura:** no se elige, sale de las fechas. Sin fechas es *Quiero leer* (el estado por defecto); con fecha de inicio, *Leyendo*; con fecha de fin, *Leído*. El interruptor *Abandonado* tiene prioridad.
+  - **Serie completa:** interruptor (por defecto *No*) que vale para toda la serie: al cambiarlo en un libro cambia en todos los de su serie.
+  - **Préstamos:** el botón **+** junto al título abre un buscador con todos los libros (por título, autor, ISBN o serie) y un campo de texto libre para el nombre de la persona. También se puede prestar desde la ficha de cada libro.
+  - **Importar desde Libib:** *Añadir ítems → Importar CSV* acepta la exportación de Libib tal cual: lee páginas, fecha de alta, fechas de lectura y estado (un «completado» sin fecha toma la fecha de alta), reparte cada fila a su grupo por `item_type` y omite lo que ya existe (mismo ISBN, o mismo título y autor si no hay ISBN).
+  - **Físico o digital:** cada libro es *digital* por defecto. Se marca como físico con el interruptor «Libro físico» de su ficha, o al añadirlo con el interruptor de *Añadir ítems*. **Solo se prestan los libros físicos.**
+  - **Vistas del catálogo:** Portadas, Lista, Series y **Mi librería** (solo los libros físicos).
+  - **Nº en la serie:** campo opcional junto a la serie, para el orden dentro de ella. Admite decimales con hasta 3 cifras enteras y 3 decimales (`0`, `0.5`, `8.5`, `100.100`, máximo `999.999`) y se guarda tal como se escribe. En CSV, columna `series_order`.
+  - **Autores:** al pulsar el nombre de un autor (en la ficha, bajo la portada, en Lista o en Mi librería) se ven todos sus libros en el catálogo, con el filtro «Autor: … ×» para quitarlo. Si hay varios autores separados por comas, cada uno es un enlace. En juegos de mesa y videojuegos funciona igual con el diseñador o la plataforma.
+  - **Metadatos y portadas:** búsqueda en cascada en el servidor: **Open Library → Google Books → Hardcover → Calibre-Web**, solo las configuradas en `.env` y solo mientras falte algo (portada, géneros, descripción, páginas, editorial, fecha). Se usa al añadir libros, con el botón **Completar metadatos** de la ficha (enseña lo encontrado y aplicas lo que elijas) y con **⚙ → Completar toda la librería** (en segundo plano, solo rellena huecos). Las portadas se descargan y se guardan en el servidor (`/data/covers`, dentro del volumen de Docker).
+  - **Géneros:** campo propio (separado de las etiquetas), con filtro en el catálogo y búsqueda `genre:`.
+  - **Vista «Series»:** agrupa los libros de cada serie con la etiqueta *Completa* (verde) o *Incompleta* (rojo); al pulsarla se cambia. «Completa» se guarda en la serie (tabla `series`), no en cada libro: al cambiarlo en un libro cambia en todos los de la serie, y el nombre se compara sin distinguir mayúsculas, tildes ni espacios repetidos. Los libros sin serie salen solos con la etiqueta *Standalone* (azul). Dentro de una serie se ordenan por su *Nº en la serie*; si no lo tienen, por el número al principio del título («1-…», «2-…»), y si tampoco, por fecha de publicación.
+- **Búsqueda automática:** solo para libros (Open Library). En juegos de mesa y videojuegos se escanea el código de barras y se completa la ficha a mano.
+
+Al actualizar desde una versión anterior (con películas y música), el servidor guarda primero una copia `biblioteca-antes-de-grupos-AAAA-MM-DD.json` junto a la base de datos, separa las colecciones que mezclaban tipos y elimina las películas y la música. A los libros que ya estaban leídos o en curso se les pone la fecha de alta como fecha de lectura, para que conserven su estado. Esa copia se puede importar en **⚙ → Datos y copias → Importar JSON**.
 Web + API en Python (solo biblioteca estándar) con los datos en **SQLite**.
 
 ## Desplegar con Docker en otro PC
@@ -42,6 +61,9 @@ docker compose up -d      # usa la imagen cargada, no construye
 | Variable | Descripción |
 |---|---|
 | `BIBLIOTECA_USER` / `BIBLIOTECA_PASSWORD` | Si se definen las dos, la web pide usuario y contraseña. Sin ellas, **cualquiera que llegue al puerto puede modificar o borrar la biblioteca**. |
+| `BIBLIOTECA_GOOGLE_BOOKS_KEY` | Clave de Google Books (Google Cloud → Books API). Opcional. |
+| `BIBLIOTECA_HARDCOVER_TOKEN` | Token personal de [Hardcover](https://hardcover.app/account/api). Opcional. |
+| `BIBLIOTECA_CALIBRE_WEB_URL` / `_USER` / `_PASSWORD` | Instancia de Calibre-Web y un usuario con permiso de edición, para usar su «Obtener metadatos» como fuente. Opcional. |
 | `BIBLIOTECA_PUERTO` | Puerto del servidor donde se publica la web (por defecto 8000). |
 
 La contraseña viaja sin cifrar por HTTP. Si la web va a estar accesible desde Internet,
@@ -49,17 +71,50 @@ ponla detrás de un proxy con HTTPS (Caddy, Nginx, Traefik…).
 
 ## Datos y copias de seguridad
 
-La base de datos vive en el volumen Docker `biblioteca-datos` (`/data/biblioteca.db` dentro del contenedor).
+Todo vive en el volumen Docker `biblioteca-datos` (`/data` dentro del contenedor):
+
+- `/data/biblioteca.db`: la base de datos (libros, series, préstamos…).
+- `/data/covers/`: las portadas guardadas en el servidor.
+
 Sobrevive a reinicios, a `docker compose down` y a actualizaciones de la imagen
 (solo se borra con `docker compose down -v`).
 
+### Copiar los datos a otro servidor (con portadas)
+
+**Exportar JSON / CSV no incluye las imágenes de las portadas**, solo su ruta (`/covers/…`):
+en otra instalación esos libros se verían sin portada. Para llevarte la biblioteca completa,
+copia el volumen entero.
+
+El nombre real del volumen lleva delante el nombre de la carpeta del proyecto
+(p. ej. `libib_biblioteca-datos` o `gestor-libreria_biblioteca-datos`). Compruébalo con `docker volume ls`.
+
 ```bash
-# copia de seguridad consistente (con el contenedor en marcha)
+# 1) en el equipo de origen, dentro de la carpeta del proyecto
+docker compose stop
+docker run --rm -v libib_biblioteca-datos:/data -v "$PWD":/copia alpine \
+  tar czf /copia/biblioteca-datos.tgz -C /data .
+docker compose start
+
+# 2) lleva biblioteca-datos.tgz al otro servidor (scp, USB…) y, ANTES del primer «docker compose up»:
+docker volume create gestor-libreria_biblioteca-datos
+docker run --rm -v gestor-libreria_biblioteca-datos:/data -v "$PWD":/copia alpine \
+  sh -c 'tar xzf /copia/biblioteca-datos.tgz -C /data && chown -R 1000:1000 /data'
+docker compose up -d --build
+```
+
+Si el servidor de destino ya tenía datos, se mezclarían con los copiados: para sustituirlos,
+para el contenedor y vacía el volumen antes (`docker compose down -v` lo borra entero).
+
+### Copia de seguridad rápida (solo la base de datos)
+
+```bash
+# copia consistente con el contenedor en marcha (no incluye las portadas)
 docker compose exec biblioteca python -c "import sqlite3; s=sqlite3.connect('/data/biblioteca.db'); d=sqlite3.connect('/data/copia.db'); s.backup(d); d.close()"
 docker compose cp biblioteca:/data/copia.db ./biblioteca-$(date +%F).db
 ```
 
-También puedes usar **Ajustes → Exportar JSON** en la web e importarlo en otra instalación.
+También puedes usar **⚙ → Datos y copias → Exportar JSON** en la web e importarlo en otra instalación
+(sin las imágenes de las portadas, ver arriba).
 
 ### Actualizar a una versión nueva
 
@@ -80,11 +135,11 @@ python3 server.py            # http://localhost:8000, datos en data/biblioteca.d
 |---|---|---|
 | GET | `/api/health` | Estado (sin autenticación; lo usa el healthcheck de Docker) |
 | GET | `/api/state` | Colecciones, ítems, usuarios y préstamos |
-| POST / PUT / DELETE | `/api/collections[/:id]` | Colecciones (borrar elimina sus ítems) |
+| POST / PUT / DELETE | `/api/collections[/:id]` | Colecciones; al crear, `type` = `book`, `boardgame` o `videogame` (borrar elimina sus ítems) |
 | POST / PUT / DELETE | `/api/items[/:id]` | Ítems |
 | POST | `/api/items/bulk` | Alta masiva (`{items: [...]}`), usada por la importación CSV |
-| POST / DELETE | `/api/patrons[/:id]` | Usuarios |
-| POST / PUT | `/api/loans[/:id]` | Préstamos (`{returned}` o `{due}` para devolver o renovar) |
+| POST / DELETE | `/api/patrons[/:id]` | Usuarios de préstamo (opcionales: solo se sugieren al escribir el nombre) |
+| POST / PUT | `/api/loans[/:id]` | Préstamos: al crear, `{itemId, borrower, out, due}` (`borrower` = nombre en texto libre); `{returned}` o `{due}` para devolver o renovar |
 | GET | `/api/export` | Exportación completa en JSON |
 | POST | `/api/import` | Reemplaza todo con un JSON exportado |
 | POST | `/api/reset` · `/api/wipe` | Datos de ejemplo · borrar todo |

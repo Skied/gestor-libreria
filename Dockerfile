@@ -12,7 +12,7 @@ RUN useradd --system --uid 1000 --home-dir /app biblioteca \
     && chown biblioteca:biblioteca /data
 
 WORKDIR /app
-COPY --chown=biblioteca:biblioteca server.py index.html app.js styles.css ./
+COPY --chown=biblioteca:biblioteca server.py metadata.py index.html app.js styles.css ./
 
 USER biblioteca
 VOLUME ["/data"]

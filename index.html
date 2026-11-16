@@ -10,24 +10,23 @@
 </head>
 <body>
   <header class="topbar">
-    <button class="icon-btn menu-toggle" id="menuToggle" aria-label="Menú">☰</button>
-    <a href="#/library" class="logo">biblio<span>teca</span></a>
-    <nav class="mainnav" id="mainnav">
-      <a href="#/library" data-route="library">Biblioteca</a>
-      <a href="#/add" data-route="add">Añadir ítems</a>
-      <a href="#/collections" data-route="collections">Colecciones</a>
-      <a href="#/lending" data-route="lending">Préstamos</a>
-      <a href="#/patrons" data-route="patrons">Usuarios</a>
-      <a href="#/dashboard" data-route="dashboard">Panel</a>
-      <a href="#/settings" data-route="settings">Ajustes</a>
+    <a href="#/libros" class="logo">biblio<span>teca</span></a>
+    <nav class="mainnav" id="mainnav" aria-label="Grupos">
+      <a href="#/libros" data-group="book"><span class="nav-icon">📚</span> Librería</a>
+      <a href="#/juegos-de-mesa" data-group="boardgame"><span class="nav-icon">🎲</span> Juegos de mesa</a>
+      <a href="#/videojuegos" data-group="videogame"><span class="nav-icon">🎮</span> Videojuegos</a>
     </nav>
     <div class="account">
+      <a href="#/ajustes" class="gear" id="gear" title="Ajustes" aria-label="Ajustes">⚙</a>
       <div class="avatar">B</div>
       <span class="account-name">Mi cuenta</span>
     </div>
   </header>
 
-  <main id="app"></main>
+  <div class="layout">
+    <aside class="sidenav" id="sidenav" aria-label="Secciones"></aside>
+    <main id="app"></main>
+  </div>
 
   <div class="modal-backdrop" id="modal" hidden>
     <div class="modal" role="dialog" aria-modal="true">

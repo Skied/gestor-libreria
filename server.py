@@ -20,18 +20,24 @@ import re
 import signal
 import sqlite3
 import threading
+import time
+import unicodedata
 import uuid
 from datetime import date
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import metadata
+
 ROOT = Path(__file__).resolve().parent
 STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/styles.css": "styles.css"}
 MAX_BODY = 20 * 1024 * 1024
 MAX_COLLECTIONS = 100
 
-TYPES = {"book", "boardgame", "movie", "music", "videogame"}
+# Cada colección pertenece a un grupo (tipo) y sus ítems heredan ese tipo.
+TYPES = {"book": "Libros", "boardgame": "Juegos de mesa", "videogame": "Videojuegos"}
+DEFAULT_COLLECTIONS = {"book": "Mis libros", "boardgame": "Mis juegos de mesa", "videogame": "Mis videojuegos"}
 STATUSES = {"notbegun", "inprogress", "completed", "abandoned"}
 
 SCHEMA = """
@@ -39,6 +45,7 @@ PRAGMA journal_mode = WAL;
 CREATE TABLE IF NOT EXISTS collections (
   id      TEXT PRIMARY KEY,
   name    TEXT NOT NULL,
+  type    TEXT NOT NULL DEFAULT 'book',
   created TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS items (
@@ -59,7 +66,21 @@ CREATE TABLE IF NOT EXISTS items (
   notes         TEXT NOT NULL DEFAULT '',
   copies        INTEGER NOT NULL DEFAULT 1,
   grp           TEXT NOT NULL DEFAULT '',
-  added         TEXT NOT NULL
+  added         TEXT NOT NULL,
+  read_start    TEXT NOT NULL DEFAULT '',
+  read_end      TEXT NOT NULL DEFAULT '',
+  series_complete INTEGER NOT NULL DEFAULT 0,
+  physical      INTEGER NOT NULL DEFAULT 0,
+  series_order  TEXT NOT NULL DEFAULT '',
+  series_key    TEXT NOT NULL DEFAULT '',
+  genres        TEXT NOT NULL DEFAULT '[]'
+);
+-- Series de libros: «completa» es un dato de la serie, no de cada libro.
+-- key = nombre normalizado (sin mayúsculas, tildes ni espacios repetidos).
+CREATE TABLE IF NOT EXISTS series (
+  key      TEXT PRIMARY KEY,
+  name     TEXT NOT NULL,
+  complete INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_items_collection ON items(collection_id);
 CREATE INDEX IF NOT EXISTS idx_items_isbn ON items(isbn);
@@ -73,6 +94,7 @@ CREATE TABLE IF NOT EXISTS loans (
   id        TEXT PRIMARY KEY,
   item_id   TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
   patron_id TEXT REFERENCES patrons(id) ON DELETE SET NULL,
+  borrower  TEXT NOT NULL DEFAULT '',
   out       TEXT NOT NULL,
   due       TEXT NOT NULL,
   returned  TEXT NOT NULL DEFAULT ''
@@ -87,10 +109,23 @@ ITEM_COLS = {
     "isbn": "isbn", "publisher": "publisher", "publishDate": "publish_date", "length": "length",
     "description": "description", "cover": "cover", "tags": "tags", "status": "status", "rating": "rating",
     "notes": "notes", "copies": "copies", "group": "grp", "added": "added",
+    # solo libros: fechas de lectura (de ellas sale el estado) y serie completa
+    "readStart": "read_start", "readEnd": "read_end", "seriesComplete": "series_complete",
+    # solo libros: 1 = físico (se puede prestar), 0 = digital (por defecto)
+    "physical": "physical",
+    # solo libros: posición dentro de la serie (0, 0.5, 8.5…; máx. 3 cifras)
+    "seriesOrder": "series_order",
+    "seriesKey": "series_key",  # calculado a partir de la serie (group)
+    "genres": "genres",         # lista JSON, como las etiquetas
 }
-LOAN_COLS = {"id": "id", "itemId": "item_id", "patronId": "patron_id", "out": "out", "due": "due", "returned": "returned"}
+# Lectura de ítems: «serie completa» sale de la tabla de series
+ITEM_SELECT = ("SELECT i.*, COALESCE(s.complete, 0) AS series_live FROM items i "
+               "LEFT JOIN series s ON s.key = i.series_key AND i.type = 'book'")
+READING_COLS = ("read_start", "read_end", "series_complete")
+# borrower: nombre escrito a mano de quien se lleva el ítem (patronId queda para préstamos antiguos)
+LOAN_COLS = {"id": "id", "itemId": "item_id", "patronId": "patron_id", "borrower": "borrower", "out": "out", "due": "due", "returned": "returned"}
 PATRON_COLS = {"id": "id", "name": "name", "email": "email", "phone": "phone"}
-COLLECTION_COLS = {"id": "id", "name": "name", "created": "created"}
+COLLECTION_COLS = {"id": "id", "name": "name", "type": "type", "created": "created"}
 
 
 class ApiError(Exception):
@@ -104,14 +139,103 @@ class ApiError(Exception):
 class Database:
     def __init__(self, path):
         self.path = path
+        self.covers_dir = Path(path).resolve().parent / "covers"  # portadas descargadas
         self.lock = threading.Lock()
         self.conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
+        legacy = self._needs_group_migration()
+        item_cols = [r["name"] for r in self.conn.execute("PRAGMA table_info(items)")]
+        loan_cols = [r["name"] for r in self.conn.execute("PRAGMA table_info(loans)")]
+        had_series = bool(self.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'series'").fetchone())
         self.conn.executescript(SCHEMA)
-        if not self.conn.execute("SELECT 1 FROM collections LIMIT 1").fetchone():
+        if loan_cols and "borrower" not in loan_cols:
+            self.conn.execute("ALTER TABLE loans ADD COLUMN borrower TEXT NOT NULL DEFAULT ''")
+        if item_cols and "read_start" not in item_cols:
+            self._migrate_reading_dates()
+        if item_cols and "series_order" not in item_cols:
+            self.conn.execute("ALTER TABLE items ADD COLUMN series_order TEXT NOT NULL DEFAULT ''")
+        if item_cols and "genres" not in item_cols:
+            self.conn.execute("ALTER TABLE items ADD COLUMN genres TEXT NOT NULL DEFAULT '[]'")
+        if item_cols and "series_key" not in item_cols:
+            self.conn.execute("ALTER TABLE items ADD COLUMN series_key TEXT NOT NULL DEFAULT ''")
+        if item_cols and not had_series:
+            with self.tx() as c:
+                for r in c.execute("SELECT id, grp FROM items WHERE type = 'book'").fetchall():
+                    c.execute("UPDATE items SET series_key = ? WHERE id = ?", (series_key(r["grp"]), r["id"]))
+                self._rebuild_series(c)
+            print("Migración: series guardadas aparte (una serie es completa si lo era alguno de sus libros)", flush=True)
+        if item_cols and "physical" not in item_cols:
+            self.conn.execute("ALTER TABLE items ADD COLUMN physical INTEGER NOT NULL DEFAULT 0")
+            # los libros con préstamos activos son, por fuerza, físicos
+            self.conn.execute("UPDATE items SET physical = 1 WHERE id IN (SELECT item_id FROM loans WHERE returned = '')")
+            print("Migración: añadido el campo físico/digital (los libros pasan a digital salvo los prestados)", flush=True)
+        if legacy:
+            self._migrate_to_groups()
+        elif not self.conn.execute("SELECT 1 FROM collections LIMIT 1").fetchone():
             with self.tx():
                 self._seed()
+        with self.tx() as c:
+            self._ensure_defaults(c)
+
+    # -------------------------------------------------------------- migración
+    def _needs_group_migration(self):
+        cols = [r["name"] for r in self.conn.execute("PRAGMA table_info(collections)")]
+        return bool(cols) and "type" not in cols
+
+    def _migrate_to_groups(self):
+        """Bases de datos anteriores: las colecciones no tenían tipo y había
+        películas y música. Guarda una copia JSON y reorganiza por grupos."""
+        backup = Path(self.path).with_name(f"biblioteca-antes-de-grupos-{date.today().isoformat()}.json")
+        q = lambda sql, cols: [self.row_to(r, cols) for r in self.conn.execute(sql)]
+        state = {  # mismo formato que «Exportar JSON»: se puede importar desde Ajustes
+            "collections": q("SELECT * FROM collections", {"id": "id", "name": "name", "created": "created"}),
+            "items": q("SELECT * FROM items", ITEM_COLS),
+            "patrons": q("SELECT * FROM patrons", PATRON_COLS),
+            "loans": q("SELECT * FROM loans", LOAN_COLS),
+        }
+        backup.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"Migración a grupos: copia de seguridad en {backup}", flush=True)
+        self.conn.execute("ALTER TABLE collections ADD COLUMN type TEXT NOT NULL DEFAULT 'book'")
+        with self.tx() as c:
+            self._normalize_groups(c, keep_collection_type=False)
+
+    def _migrate_reading_dates(self):
+        """Añade las fechas de lectura. El estado de los libros pasa a salir de
+        ellas: a los leídos / en curso se les pone la fecha de alta."""
+        defaults = {"read_start": "TEXT NOT NULL DEFAULT ''", "read_end": "TEXT NOT NULL DEFAULT ''",
+                    "series_complete": "INTEGER NOT NULL DEFAULT 0"}
+        for col in READING_COLS:
+            self.conn.execute(f"ALTER TABLE items ADD COLUMN {col} {defaults[col]}")
+        with self.tx() as c:
+            c.execute("UPDATE items SET read_start = added, read_end = added WHERE type = 'book' AND status = 'completed'")
+            c.execute("UPDATE items SET read_start = added WHERE type = 'book' AND status = 'inprogress'")
+        print("Migración: añadidas las fechas de lectura de los libros", flush=True)
+
+    def _normalize_groups(self, c, keep_collection_type=True):
+        """Elimina ítems de tipos que ya no existen y garantiza que cada
+        colección solo contiene ítems de su tipo (separando las mezcladas)."""
+        marks = ",".join("?" * len(TYPES))
+        n = c.execute(f"DELETE FROM items WHERE type NOT IN ({marks})", list(TYPES)).rowcount
+        if n:
+            print(f"Eliminados {n} ítems de tipos que ya no se usan (películas, música…)", flush=True)
+        for col in c.execute("SELECT id, name, type FROM collections").fetchall():
+            counts = c.execute("SELECT type, COUNT(*) FROM items WHERE collection_id = ? GROUP BY type ORDER BY COUNT(*) DESC",
+                               (col["id"],)).fetchall()
+            ctype = col["type"] if keep_collection_type and col["type"] in TYPES else (counts[0][0] if counts else "book")
+            c.execute("UPDATE collections SET type = ? WHERE id = ?", (ctype, col["id"]))
+            for t, _ in counts:
+                if t == ctype:
+                    continue
+                nid = new_id()
+                c.execute("INSERT INTO collections (id, name, type, created) VALUES (?, ?, ?, datetime('now'))",
+                          (nid, f"{col['name']} ({TYPES[t]})"[:80], t))
+                c.execute("UPDATE items SET collection_id = ? WHERE collection_id = ? AND type = ?", (nid, col["id"], t))
+
+    def _ensure_defaults(self, c):
+        for t, name in DEFAULT_COLLECTIONS.items():
+            if not c.execute("SELECT 1 FROM collections WHERE type = ?", (t,)).fetchone():
+                c.execute("INSERT INTO collections (id, name, type, created) VALUES (?, ?, ?, datetime('now'))", (new_id(), name, t))
 
     def tx(self):
         db = self
@@ -138,8 +262,14 @@ class Database:
     @staticmethod
     def row_to(row, cols):
         out = {k: row[c] for k, c in cols.items()}
-        if "tags" in out:
-            out["tags"] = json.loads(out["tags"] or "[]")
+        for k in ("tags", "genres"):
+            if k in out:
+                out[k] = json.loads(out[k] or "[]")
+        if "series_live" in row.keys():
+            out["seriesComplete"] = row["series_live"]
+        for k in ("seriesComplete", "physical"):
+            if k in out:
+                out[k] = bool(out[k])
         if out.get("patronId") is None and "patronId" in out:
             out["patronId"] = ""
         return out
@@ -147,7 +277,7 @@ class Database:
     def state(self):
         return {
             "collections": [self.row_to(r, COLLECTION_COLS) for r in self.read("SELECT * FROM collections ORDER BY created, rowid")],
-            "items": [self.row_to(r, ITEM_COLS) for r in self.read("SELECT * FROM items ORDER BY added DESC, rowid DESC")],
+            "items": [self.row_to(r, ITEM_COLS) for r in self.read(ITEM_SELECT + " ORDER BY i.added DESC, i.rowid DESC")],
             "patrons": [self.row_to(r, PATRON_COLS) for r in self.read("SELECT * FROM patrons ORDER BY name COLLATE NOCASE")],
             "loans": [self.row_to(r, LOAN_COLS) for r in self.read("SELECT * FROM loans ORDER BY rowid")],
         }
@@ -155,6 +285,12 @@ class Database:
     def health(self):
         self.read("SELECT 1")
         return {"status": "ok"}
+
+    def get_item(self, id_):
+        rows = self.read(ITEM_SELECT + " WHERE i.id = ?", (id_,))
+        if not rows:
+            raise ApiError(HTTPStatus.NOT_FOUND, "No encontrado")
+        return self.row_to(rows[0], ITEM_COLS)
 
     def get(self, table, cols, id_):
         rows = self.read(f"SELECT * FROM {table} WHERE id = ?", (id_,))
@@ -182,44 +318,101 @@ class Database:
         tags = it.get("tags") or []
         if isinstance(tags, str):
             tags = tags.split(",")
+        genres = it.get("genres") or []
+        if isinstance(genres, str):
+            genres = genres.split(",")
         try:
             rating = round(min(5.0, max(0.0, float(it.get("rating") or 0))) * 2) / 2
             copies = max(1, int(it.get("copies") or 1))
         except (TypeError, ValueError):
             raise ApiError(HTTPStatus.BAD_REQUEST, "Valoración o copias no válidas")
         text = lambda k, n=500: str(it.get(k) or "").strip()[:n]
+        status, read_start, read_end, series_complete, physical, series_order = it["status"], "", "", 0, 0, ""
+        if it["type"] == "book":
+            # Libros: solo se guarda «abandonado»; el resto sale de las fechas de lectura.
+            read_start, read_end = opt_date(it.get("readStart")), opt_date(it.get("readEnd"))
+            if read_start and read_end and read_end < read_start:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "La fecha de fin de lectura es anterior a la de inicio")
+            if status != "abandoned":
+                status = "completed" if read_end else "inprogress" if read_start else "notbegun"
+            series_complete = 1 if truthy(it.get("seriesComplete")) else 0
+            physical = 1 if truthy(it.get("physical")) else 0
+            # sin serie no tiene sentido una posición en ella
+            series_order = clean_series_order(it.get("seriesOrder")) if text("group") else ""
         return {
             "collectionId": str(it.get("collectionId") or ""),
             "type": it["type"], "title": title[:500], "creators": text("creators"), "isbn": text("isbn", 40),
             "publisher": text("publisher"), "publishDate": text("publishDate", 40), "length": text("length", 40),
             "description": text("description", 5000), "cover": text("cover", 2000),
             "tags": json.dumps([str(t).strip()[:80] for t in tags if str(t).strip()], ensure_ascii=False),
-            "status": it["status"], "rating": rating, "notes": text("notes", 5000), "copies": copies,
+            "status": status, "rating": rating, "notes": text("notes", 5000), "copies": copies,
             "group": text("group"), "added": text("added", 40) or date.today().isoformat(),
+            "readStart": read_start, "readEnd": read_end, "seriesComplete": series_complete,
+            "physical": physical, "seriesOrder": series_order,
+            "seriesKey": series_key(text("group")) if it["type"] == "book" else "",
+            "genres": json.dumps(metadata._uniq([str(g)[:60] for g in genres], limit=15), ensure_ascii=False),
         }
 
-    def _insert_item(self, conn, data, id_=None):
-        it = self.clean_item(data)
-        if not conn.execute("SELECT 1 FROM collections WHERE id = ?", (it["collectionId"],)).fetchone():
+    @staticmethod
+    def _sync_series(conn, it, explicit):
+        """«Serie completa» se guarda en la tabla de series. Si el libro lo indica,
+        cambia para toda la serie; si no (alta sin ese dato), el libro toma el de
+        la serie, y una serie nueva empieza como incompleta."""
+        key = it.get("seriesKey")
+        if it["type"] != "book" or not key:
+            return
+        if explicit:
+            conn.execute("INSERT INTO series (key, name, complete) VALUES (?, ?, ?) "
+                         "ON CONFLICT(key) DO UPDATE SET complete = excluded.complete",
+                         (key, it["group"], it["seriesComplete"]))
+            # copia en cada libro (solo para exportaciones y migraciones)
+            conn.execute("UPDATE items SET series_complete = ? WHERE series_key = ?", (it["seriesComplete"], key))
+        else:
+            conn.execute("INSERT OR IGNORE INTO series (key, name, complete) VALUES (?, ?, 0)", (key, it["group"]))
+            conn.execute("UPDATE items SET series_complete = (SELECT complete FROM series WHERE key = ?) WHERE id = ?", (key, it["id"]))
+
+    @staticmethod
+    def _rebuild_series(c):
+        """Reconstruye las series a partir de los libros: completa si lo es alguno."""
+        c.execute("DELETE FROM series")
+        c.execute("INSERT INTO series (key, name, complete) SELECT series_key, MIN(grp), MAX(series_complete) "
+                  "FROM items WHERE type = 'book' AND series_key != '' GROUP BY series_key")
+        c.execute("UPDATE items SET series_complete = COALESCE((SELECT complete FROM series WHERE key = items.series_key), 0) WHERE type = 'book'")
+
+    @staticmethod
+    def _collection_type(conn, collection_id):
+        row = conn.execute("SELECT type FROM collections WHERE id = ?", (collection_id,)).fetchone()
+        if not row:
             raise ApiError(HTTPStatus.BAD_REQUEST, "La colección no existe")
+        return row[0]
+
+    def _insert_item(self, conn, data, id_=None, inherit_type=True):
+        if inherit_type:  # el tipo lo marca la colección
+            data = {**data, "type": self._collection_type(conn, str(data.get("collectionId") or ""))}
+        it = self.clean_item(data)
+        self._collection_type(conn, it["collectionId"])
         it["id"] = id_ or new_id()
         cols = list(ITEM_COLS)
         conn.execute(
             f"INSERT INTO items ({', '.join(ITEM_COLS[c] for c in cols)}) VALUES ({', '.join('?' * len(cols))})",
             [it[c] for c in cols],
         )
+        self._sync_series(conn, it, "seriesComplete" in data)
         return it["id"]
 
     # -------------------------------------------------------------- colecciones
     def create_collection(self, data):
         name = str(data.get("name") or "").strip()[:80]
+        type_ = data.get("type")
         if not name:
             raise ApiError(HTTPStatus.BAD_REQUEST, "El nombre es obligatorio")
+        if type_ not in TYPES:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Tipo de colección no válido")
         with self.tx() as c:
             if c.execute("SELECT COUNT(*) FROM collections").fetchone()[0] >= MAX_COLLECTIONS:
                 raise ApiError(HTTPStatus.CONFLICT, f"Límite de {MAX_COLLECTIONS} colecciones")
             id_ = new_id()
-            c.execute("INSERT INTO collections (id, name, created) VALUES (?, ?, datetime('now'))", (id_, name))
+            c.execute("INSERT INTO collections (id, name, type, created) VALUES (?, ?, ?, datetime('now'))", (id_, name, type_))
         return self.get("collections", COLLECTION_COLS, id_)
 
     def update_collection(self, id_, data):
@@ -233,14 +426,30 @@ class Database:
 
     def delete_collection(self, id_):
         with self.tx() as c:
-            if not c.execute("DELETE FROM collections WHERE id = ?", (id_,)).rowcount:
+            row = c.execute("SELECT type FROM collections WHERE id = ?", (id_,)).fetchone()
+            if not row:
                 raise ApiError(HTTPStatus.NOT_FOUND, "No encontrado")
+            if c.execute("SELECT COUNT(*) FROM collections WHERE type = ?", (row[0],)).fetchone()[0] <= 1:
+                raise ApiError(HTTPStatus.CONFLICT, "No se puede eliminar la única colección del grupo")
+            c.execute("DELETE FROM collections WHERE id = ?", (id_,))
 
     # -------------------------------------------------------------- ítems
+    def _localize_cover(self, data):
+        """Si la portada es una URL externa, se descarga y se guarda en el servidor.
+        Si no se puede, se deja la URL tal cual."""
+        url = str(data.get("cover") or "")
+        if re.match(r"^https?://", url, re.I):
+            try:
+                return {**data, "cover": metadata.store_cover(url, self.covers_dir)}
+            except metadata.SourceError as e:
+                print(f"Portada no guardada ({url[:80]}): {e}", flush=True)
+        return data
+
     def create_item(self, data):
+        data = self._localize_cover(data)
         with self.tx() as c:
             id_ = self._insert_item(c, data)
-        return self.get("items", ITEM_COLS, id_)
+        return self.get_item(id_)
 
     def create_items_bulk(self, data):
         items = data.get("items")
@@ -249,22 +458,29 @@ class Database:
         with self.tx() as c:
             ids = [self._insert_item(c, it) for it in items]
         marks = ",".join("?" * len(ids))
-        rows = self.read(f"SELECT * FROM items WHERE id IN ({marks})", ids)
+        rows = self.read(ITEM_SELECT + f" WHERE i.id IN ({marks})", ids)
         by_id = {r["id"]: self.row_to(r, ITEM_COLS) for r in rows}
         return {"items": [by_id[i] for i in ids]}
 
     def update_item(self, id_, data):
-        existing = self.get("items", ITEM_COLS, id_)
-        it = self.clean_item(data, existing)
+        data = self._localize_cover(data)
+        existing = self.get_item(id_)
         with self.tx() as c:
-            if not c.execute("SELECT 1 FROM collections WHERE id = ?", (it["collectionId"],)).fetchone():
-                raise ApiError(HTTPStatus.BAD_REQUEST, "La colección no existe")
+            target = str(data.get("collectionId") or existing["collectionId"])
+            ctype = self._collection_type(c, target)
+            if ctype != existing["type"]:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "La colección es de otro grupo")
+            it = self.clean_item({**data, "type": ctype}, existing)
+            if ctype == "book" and not it["physical"] and \
+                    c.execute("SELECT 1 FROM loans WHERE item_id = ? AND returned = ''", (id_,)).fetchone():
+                raise ApiError(HTTPStatus.CONFLICT, "Está prestado: regístralo como devuelto antes de marcarlo como digital")
             cols = [k for k in ITEM_COLS if k != "id"]
             c.execute(
                 f"UPDATE items SET {', '.join(ITEM_COLS[k] + ' = ?' for k in cols)} WHERE id = ?",
                 [it[k] for k in cols] + [id_],
             )
-        return self.get("items", ITEM_COLS, id_)
+            self._sync_series(c, {**it, "id": id_}, "seriesComplete" in data)
+        return self.get_item(id_)
 
     def delete_item(self, id_):
         with self.tx() as c:
@@ -291,20 +507,26 @@ class Database:
 
     # -------------------------------------------------------------- préstamos
     def create_loan(self, data):
-        item_id, patron_id = str(data.get("itemId") or ""), str(data.get("patronId") or "")
+        item_id, patron_id = str(data.get("itemId") or ""), str(data.get("patronId") or "") or None
+        borrower = " ".join(str(data.get("borrower") or "").split())[:120]
+        if not borrower and not patron_id:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Indica a quién se presta")
         out, due = valid_date(data.get("out")), valid_date(data.get("due"))
         if due < out:
             raise ApiError(HTTPStatus.BAD_REQUEST, "La devolución no puede ser anterior al préstamo")
         id_ = new_id()
         with self.tx() as c:
-            if not c.execute("SELECT 1 FROM items WHERE id = ?", (item_id,)).fetchone():
+            row = c.execute("SELECT type, physical FROM items WHERE id = ?", (item_id,)).fetchone()
+            if not row:
                 raise ApiError(HTTPStatus.BAD_REQUEST, "El ítem no existe")
-            if not c.execute("SELECT 1 FROM patrons WHERE id = ?", (patron_id,)).fetchone():
+            if row["type"] == "book" and not row["physical"]:
+                raise ApiError(HTTPStatus.CONFLICT, "Solo se pueden prestar libros físicos")
+            if patron_id and not c.execute("SELECT 1 FROM patrons WHERE id = ?", (patron_id,)).fetchone():
                 raise ApiError(HTTPStatus.BAD_REQUEST, "El usuario no existe")
             if c.execute("SELECT 1 FROM loans WHERE item_id = ? AND returned = ''", (item_id,)).fetchone():
                 raise ApiError(HTTPStatus.CONFLICT, "El ítem ya está prestado")
-            c.execute("INSERT INTO loans (id, item_id, patron_id, out, due) VALUES (?, ?, ?, ?, ?)",
-                      (id_, item_id, patron_id, out, due))
+            c.execute("INSERT INTO loans (id, item_id, patron_id, borrower, out, due) VALUES (?, ?, ?, ?, ?, ?)",
+                      (id_, item_id, patron_id, borrower, out, due))
         return self.get("loans", LOAN_COLS, id_)
 
     def update_loan(self, id_, data):
@@ -322,7 +544,7 @@ class Database:
 
     # -------------------------------------------------------------- import / reset
     def _wipe(self, c):
-        for t in ("loans", "items", "patrons", "collections"):
+        for t in ("loans", "items", "patrons", "collections", "series"):
             c.execute(f"DELETE FROM {t}")
 
     def import_all(self, data):
@@ -332,20 +554,32 @@ class Database:
             self._wipe(c)
             for col in data["collections"][:MAX_COLLECTIONS]:
                 name = str(col.get("name") or "").strip()[:80] or "Sin nombre"
-                c.execute("INSERT INTO collections (id, name, created) VALUES (?, ?, datetime('now'))",
-                          (str(col.get("id") or new_id()), name))
+                ctype = col.get("type") if col.get("type") in TYPES else "book"
+                c.execute("INSERT INTO collections (id, name, type, created) VALUES (?, ?, ?, datetime('now'))",
+                          (str(col.get("id") or new_id()), name, ctype))
             for it in data["items"]:
-                self._insert_item(c, it, str(it.get("id") or "") or None)
+                if it.get("type", "book") not in TYPES:
+                    continue  # películas, música… ya no se usan
+                if it.get("type", "book") == "book" and "readStart" not in it:
+                    # copia anterior a las fechas de lectura: conservar el estado
+                    day = opt_date(it.get("added"), strict=False) or date.today().isoformat()
+                    st = it.get("status")
+                    it = {**it, "readStart": day if st in ("completed", "inprogress") else "",
+                          "readEnd": day if st == "completed" else ""}
+                self._insert_item(c, it, str(it.get("id") or "") or None, inherit_type=False)
             for p in data.get("patrons") or []:
                 c.execute("INSERT INTO patrons (id, name, email, phone) VALUES (?, ?, ?, ?)",
                           (str(p.get("id") or new_id()), str(p.get("name") or "Sin nombre"), str(p.get("email") or ""), str(p.get("phone") or "")))
             for l in data.get("loans") or []:
                 if c.execute("SELECT 1 FROM items WHERE id = ?", (l.get("itemId"),)).fetchone():
                     patron = l.get("patronId") if c.execute("SELECT 1 FROM patrons WHERE id = ?", (l.get("patronId"),)).fetchone() else None
-                    c.execute("INSERT INTO loans (id, item_id, patron_id, out, due, returned) VALUES (?, ?, ?, ?, ?, ?)",
-                              (str(l.get("id") or new_id()), l["itemId"], patron, str(l.get("out") or ""), str(l.get("due") or ""), str(l.get("returned") or "")))
-            if not c.execute("SELECT 1 FROM collections").fetchone():
-                c.execute("INSERT INTO collections (id, name, created) VALUES (?, 'Mi colección', datetime('now'))", (new_id(),))
+                    c.execute("INSERT INTO loans (id, item_id, patron_id, borrower, out, due, returned) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                              (str(l.get("id") or new_id()), l["itemId"], patron, str(l.get("borrower") or "")[:120],
+                               str(l.get("out") or ""), str(l.get("due") or ""), str(l.get("returned") or "")))
+            # copias antiguas sin tipo en las colecciones: se reparte por tipo de ítem
+            self._normalize_groups(c, keep_collection_type=any(col.get("type") in TYPES for col in data["collections"]))
+            self._rebuild_series(c)
+            self._ensure_defaults(c)
 
     def reset(self):
         with self.tx() as c:
@@ -355,30 +589,36 @@ class Database:
     def wipe(self):
         with self.tx() as c:
             self._wipe(c)
-            c.execute("INSERT INTO collections (id, name, created) VALUES (?, 'Mi colección', datetime('now'))", (new_id(),))
+            self._ensure_defaults(c)
 
     def _seed(self):
         c = self.conn
-        c1, c2 = new_id(), new_id()
-        c.execute("INSERT INTO collections (id, name, created) VALUES (?, 'Mis libros', datetime('now'))", (c1,))
-        c.execute("INSERT INTO collections (id, name, created) VALUES (?, 'Juegos y películas', datetime('now', '+1 second'))", (c2,))
+        ids = {}
+        for i, (t, name) in enumerate(DEFAULT_COLLECTIONS.items()):
+            ids[t] = new_id()
+            c.execute(f"INSERT INTO collections (id, name, type, created) VALUES (?, ?, ?, datetime('now', '+{i} second'))", (ids[t], name, t))
         books = [
-            dict(title="Cien años de soledad", creators="Gabriel García Márquez", isbn="9780307474728", publisher="Vintage Español", publishDate="1967", length="432", tags=["novela", "realismo mágico"], status="completed", rating=5, description="La historia de la familia Buendía a lo largo de siete generaciones en el pueblo ficticio de Macondo."),
-            dict(title="Don Quijote de la Mancha", creators="Miguel de Cervantes", isbn="9788420412146", publisher="Alfaguara", publishDate="1605", length="1376", tags=["clásico", "novela"], status="inprogress", rating=4.5),
-            dict(title="Dune", creators="Frank Herbert", isbn="9780441172719", publisher="Ace", publishDate="1965", length="896", tags=["ciencia ficción"], status="completed", rating=4.5, group="Dune"),
+            dict(title="Cien años de soledad", physical=True, creators="Gabriel García Márquez", isbn="9780307474728", publisher="Vintage Español", publishDate="1967", length="432", tags=["novela", "realismo mágico"], readStart="2025-01-10", readEnd="2025-02-03", rating=5, description="La historia de la familia Buendía a lo largo de siete generaciones en el pueblo ficticio de Macondo."),
+            dict(title="Don Quijote de la Mancha", physical=True, creators="Miguel de Cervantes", isbn="9788420412146", publisher="Alfaguara", publishDate="1605", length="1376", tags=["clásico", "novela"], readStart="2026-10-01", rating=4.5),
+            dict(title="Dune", physical=True, creators="Frank Herbert", isbn="9780441172719", publisher="Ace", publishDate="1965", length="896", tags=["ciencia ficción"], readStart="2025-06-02", readEnd="2025-07-15", rating=4.5, group="Dune"),
+            dict(title="El mesías de Dune", creators="Frank Herbert", isbn="9780593098233", publisher="Ace", publishDate="1969", length="336", tags=["ciencia ficción"], group="Dune"),
             dict(title="Sapiens", creators="Yuval Noah Harari", isbn="9780062316097", publisher="Harper", publishDate="2015", length="464", tags=["ensayo", "historia"]),
-            dict(title="El nombre del viento", creators="Patrick Rothfuss", isbn="9788401352836", publisher="Plaza & Janés", publishDate="2007", length="880", tags=["fantasía"], status="abandoned", rating=3),
-            dict(title="1984", creators="George Orwell", isbn="9780451524935", publisher="Signet Classics", publishDate="1949", length="328", tags=["distopía", "clásico"], status="completed", rating=5),
+            dict(title="El nombre del viento", creators="Patrick Rothfuss", isbn="9788401352836", publisher="Plaza & Janés", publishDate="2007", length="880", tags=["fantasía"], readStart="2024-08-20", status="abandoned", rating=3, group="Crónica del asesino de reyes"),
+            dict(title="El temor de un hombre sabio", creators="Patrick Rothfuss", isbn="9788401339639", publisher="Plaza & Janés", publishDate="2011", length="1200", tags=["fantasía"], group="Crónica del asesino de reyes"),
+            dict(title="El hobbit", physical=True, creators="J. R. R. Tolkien", isbn="9788445073728", publisher="Minotauro", publishDate="1937", length="320", tags=["fantasía"], readStart="2023-03-01", readEnd="2023-03-20", rating=4.5, group="El hobbit / El Señor de los Anillos", seriesComplete=True),
+            dict(title="El Señor de los Anillos", physical=True, creators="J. R. R. Tolkien", isbn="9788445073735", publisher="Minotauro", publishDate="1954", length="1392", tags=["fantasía"], readStart="2023-04-01", readEnd="2023-07-30", rating=5, group="El hobbit / El Señor de los Anillos", seriesComplete=True),
+            dict(title="1984", physical=True, creators="George Orwell", isbn="9780451524935", publisher="Signet Classics", publishDate="1949", length="328", tags=["distopía", "clásico"], readStart="2026-09-01", readEnd="2026-09-12", rating=5),
         ]
         others = [
             dict(type="boardgame", title="Catan", creators="Klaus Teuber", publishDate="1995", length="90", tags=["estrategia"], status="completed", rating=4),
-            dict(type="movie", title="El laberinto del fauno", creators="Guillermo del Toro", publishDate="2006", length="118", tags=["fantasía"], status="completed", rating=5),
+            dict(type="boardgame", title="Carcassonne", creators="Klaus-Jürgen Wrede", publishDate="2000", length="45", tags=["familiar", "losetas"], status="completed", rating=4.5),
+            dict(type="videogame", title="Hades", creators="PC, Nintendo Switch", publisher="Supergiant Games", publishDate="2020", tags=["roguelike"], status="completed", rating=5),
             dict(type="videogame", title="The Legend of Zelda: Breath of the Wild", creators="Nintendo Switch", publishDate="2017", tags=["aventura"], status="inprogress", rating=5),
         ]
         for b in books:
-            self._insert_item(c, {**b, "collectionId": c1})
+            self._insert_item(c, {**b, "collectionId": ids["book"]})
         for o in others:
-            self._insert_item(c, {**o, "collectionId": c2})
+            self._insert_item(c, {**o, "collectionId": ids[o["type"]]})
         for name, email in (("Ana López", "ana@example.com"), ("Carlos Ruiz", "carlos@example.com")):
             c.execute("INSERT INTO patrons (id, name, email) VALUES (?, ?, ?)", (new_id(), name, email))
 
@@ -387,12 +627,158 @@ def new_id():
     return uuid.uuid4().hex[:16]
 
 
+SERIES_ORDER_RE = re.compile(r"^(\d{1,3})(\.\d{1,3})?$")
+
+
+def clean_series_order(v):
+    """Número de orden en la serie: hasta 3 cifras enteras y 3 decimales
+    ('0', '0.5', '8.5', '100.100', '999.999'). Acepta coma decimal y se guarda
+    tal cual (solo se quitan ceros a la izquierda). '' = sin número."""
+    s = str(v if v is not None else "").strip().replace(",", ".")
+    if not s:
+        return ""
+    m = SERIES_ORDER_RE.match(s)
+    if not m:
+        raise ApiError(HTTPStatus.BAD_REQUEST, f"Nº en la serie no válido: {v!r} (como 1, 0.5, 8.5 o 100.100: máx. 3 cifras enteras y 3 decimales)")
+    return str(int(m.group(1))) + (m.group(2) or "")
+
+
+def series_key(name):
+    """Clave de una serie: «Crónica  del Asesino» y «cronica del asesino» son la misma."""
+    s = unicodedata.normalize("NFD", str(name or ""))
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    return " ".join(s.lower().split())
+
+
+def truthy(v):
+    return v is True or (isinstance(v, (int, float)) and v != 0) or str(v).strip().lower() in ("1", "true", "si", "sí", "yes", "y")
+
+
+def opt_date(v, strict=True):
+    """Fecha ISO opcional: '' si viene vacía."""
+    s = str(v or "").strip()[:10]
+    if not s:
+        return ""
+    try:
+        return date.fromisoformat(s).isoformat()
+    except ValueError:
+        if strict:
+            raise ApiError(HTTPStatus.BAD_REQUEST, f"Fecha no válida: {s!r}")
+        return ""
+
+
 def valid_date(v):
     s = str(v or "")
     try:
         return date.fromisoformat(s).isoformat()
     except ValueError:
         raise ApiError(HTTPStatus.BAD_REQUEST, f"Fecha no válida: {s!r}")
+
+
+# ------------------------------------------------------------------ metadatos en bloque
+class MetadataJob:
+    """Completa en segundo plano los libros a los que les falta portada guardada,
+    géneros, descripción, páginas, editorial o fecha. Nunca sobrescribe datos."""
+    FILL = ("publisher", "publishDate", "length", "description", "genres")
+    PAUSE = 1.2  # Hardcover permite unas 60 consultas por minuto
+
+    def __init__(self, db, sources):
+        self.db, self.sources = db, sources
+        self.lock = threading.Lock()
+        self.cancelled = threading.Event()
+        self.st = {"running": False, "total": 0, "done": 0, "updated": 0, "covers": 0, "genres": 0,
+                   "current": "", "errors": [], "disabled": [], "finished": ""}
+
+    def status(self):
+        with self.lock:
+            return dict(self.st, errors=list(self.st["errors"]), disabled=list(self.st["disabled"]))
+
+    @staticmethod
+    def needs(it):
+        return it["type"] == "book" and (not it["cover"].startswith("/covers/") or not it["genres"] or not it["description"]
+                                         or not it["length"] or not it["publisher"] or not it["publishDate"])
+
+    def start(self):
+        with self.lock:
+            if self.st["running"]:
+                raise ApiError(HTTPStatus.CONFLICT, "Ya hay una búsqueda en marcha")
+            targets = [it["id"] for it in self.db.state()["items"] if self.needs(it)]
+            self.st.update(running=True, total=len(targets), done=0, updated=0, covers=0, genres=0,
+                           current="", errors=[], disabled=[], finished="")
+        self.cancelled.clear()
+        threading.Thread(target=self._run, args=(targets,), daemon=True, name="metadatos").start()
+        return self.status()
+
+    def cancel(self):
+        self.cancelled.set()
+        return self.status()
+
+    def _note(self, msg):
+        with self.lock:
+            self.st["errors"] = (self.st["errors"] + [msg])[-30:]
+
+    def _run(self, ids):
+        failures = {}           # errores seguidos por fuente
+        active = list(self.sources)
+        try:
+            for id_ in ids:
+                if self.cancelled.is_set():
+                    break
+                try:
+                    self._one(id_, active, failures)
+                except Exception as e:  # noqa: BLE001
+                    self._note(f"{id_}: {e}")
+                with self.lock:
+                    self.st["done"] += 1
+                time.sleep(self.PAUSE)
+        finally:
+            with self.lock:
+                self.st.update(running=False, current="", finished="cancelled" if self.cancelled.is_set() else "done")
+
+    def _one(self, id_, active, failures):
+        try:
+            it = self.db.get_item(id_)
+        except ApiError:
+            return
+        with self.lock:
+            self.st["current"] = it["title"]
+        patch = {}
+        # 1) una portada externa que ya tenía: se guarda en el servidor
+        if it["cover"].startswith("http"):
+            try:
+                patch["cover"] = metadata.store_cover(it["cover"], self.db.covers_dir)
+            except metadata.SourceError:
+                pass
+        has_cover = patch.get("cover") or it["cover"].startswith("/covers/")
+        have = [f for f in self.FILL if it[f]] + (["cover"] if has_cover else [])
+        if len(have) < len(self.FILL) + 1:
+            author = (it["creators"] or "").split(",")[0].strip()
+            res = metadata.lookup(active, it["isbn"], it["title"], author, have)
+            for e in res["sources"]:
+                if e["status"] == "error":
+                    failures[e["id"]] = failures.get(e["id"], 0) + 1
+                    self._note(f"{e['name']} · {it['title']}: {e['error']}")
+                    if failures[e["id"]] >= 5:  # algo va mal con esa fuente: se deja de usar
+                        active[:] = [s for s in active if s.id != e["id"]]
+                        with self.lock:
+                            self.st["disabled"].append(e["name"])
+                elif e["status"] in ("found", "not_found"):
+                    failures[e["id"]] = 0
+            data = res["data"]
+            for f in self.FILL:
+                if not it[f] and data.get(f):
+                    patch[f] = data[f]
+            if not has_cover and data.get("cover"):
+                try:
+                    patch["cover"] = metadata.store_cover(data["cover"], self.db.covers_dir)
+                except metadata.SourceError as e:
+                    self._note(f"Portada · {it['title']}: {e}")
+        if patch:
+            self.db.update_item(id_, patch)
+            with self.lock:
+                self.st["updated"] += 1
+                self.st["covers"] += 1 if "cover" in patch else 0
+                self.st["genres"] += 1 if "genres" in patch else 0
 
 
 # ------------------------------------------------------------------ HTTP
@@ -420,6 +806,14 @@ def build_routes(db):
     route("POST", "/loans")(lambda body: db.create_loan(body))
     route("PUT", "/loans/(?P<id>[\\w-]+)")(lambda body, id: db.update_loan(id, body))
     route("POST", "/import")(lambda body: db.import_all(body))
+    sources = metadata.sources_from_env()
+    job = MetadataJob(db, sources)
+    route("GET", "/metadata/sources")(lambda body: [{"id": s.id, "name": s.name, "configured": s.configured()} for s in sources])
+    route("POST", "/metadata/lookup")(lambda body: metadata.lookup(
+        sources, body.get("isbn", ""), str(body.get("title", ""))[:300], str(body.get("author", ""))[:200], body.get("have") or []))
+    route("GET", "/metadata/bulk")(lambda body: job.status())
+    route("POST", "/metadata/bulk")(lambda body: job.start())
+    route("POST", "/metadata/bulk/cancel")(lambda body: job.cancel())
     route("POST", "/reset")(lambda body: db.reset())
     route("POST", "/wipe")(lambda body: db.wipe())
     return R
@@ -428,6 +822,7 @@ def build_routes(db):
 class Handler(SimpleHTTPRequestHandler):
     routes = []
     credentials = None  # (usuario, contraseña) o None si no hay autenticación
+    covers_dir = None
     server_version = "Biblioteca"
     sys_version = ""
 
@@ -512,11 +907,27 @@ class Handler(SimpleHTTPRequestHandler):
         self.path = "/" + STATIC_FILES[path]
         return True
 
+    def _cover(self):
+        name = self.path.split("?", 1)[0][len("/covers/"):]
+        path = Path(self.covers_dir) / name if self.covers_dir and metadata.COVER_RE.match(name) else None
+        if not path or not path.is_file():
+            return self.send_error(HTTPStatus.NOT_FOUND)
+        data = path.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", {"jpg": "image/jpeg"}.get(path.suffix[1:], "image/" + path.suffix[1:]))
+        self.send_header("Content-Length", str(len(data)))
+        # el nombre es el hash del contenido: nunca cambia
+        self.send_header("Cache-Control", "private, max-age=31536000, immutable")
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self):
         if not self.authorized():
             return
         if self.path.startswith("/api/"):
             return self.handle_api("GET")
+        if self.path.startswith("/covers/"):
+            return self._cover()
         if self._static():
             super().do_GET()
 
@@ -541,7 +952,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.handle_api("DELETE")
 
     def end_headers(self):
-        if not self.path.startswith("/api/"):
+        if not self.path.startswith(("/api/", "/covers/")):
             self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 
@@ -563,6 +974,9 @@ def main():
     Path(args.db).parent.mkdir(parents=True, exist_ok=True)
     db = Database(args.db)
     Handler.routes = build_routes(db)
+    Handler.covers_dir = db.covers_dir
+    configured = [s.name for s in metadata.sources_from_env() if s.configured()]
+    print("Metadatos: " + " → ".join(configured), flush=True)
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     srv.daemon_threads = True
 
