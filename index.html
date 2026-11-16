@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Biblioteca</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <button class="icon-btn menu-toggle" id="menuToggle" aria-label="Menú">☰</button>
+    <a href="#/library" class="logo">biblio<span>teca</span></a>
+    <nav class="mainnav" id="mainnav">
+      <a href="#/library" data-route="library">Biblioteca</a>
+      <a href="#/add" data-route="add">Añadir ítems</a>
+      <a href="#/collections" data-route="collections">Colecciones</a>
+      <a href="#/lending" data-route="lending">Préstamos</a>
+      <a href="#/patrons" data-route="patrons">Usuarios</a>
+      <a href="#/dashboard" data-route="dashboard">Panel</a>
+      <a href="#/settings" data-route="settings">Ajustes</a>
+    </nav>
+    <div class="account">
+      <div class="avatar">B</div>
+      <span class="account-name">Mi cuenta</span>
+    </div>
+  </header>
+
+  <main id="app"></main>
+
+  <div class="modal-backdrop" id="modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true">
+      <button class="modal-close" id="modalClose" aria-label="Cerrar">×</button>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+services:
+  biblioteca:
+    build: .
+    image: biblioteca:latest
+    container_name: biblioteca
+    restart: unless-stopped
+    ports:
+      - "${BIBLIOTECA_PUERTO:-8000}:8000"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - biblioteca-datos:/data
+
+volumes:
+  biblioteca-datos:
