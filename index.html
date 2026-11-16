@@ -11,6 +11,7 @@
 <body>
   <header class="topbar">
     <a href="#/libros" class="logo">biblio<span>teca</span></a>
+    <button class="icon-btn menu-toggle" id="menuToggle" type="button" aria-label="Abrir menú" aria-controls="sidenav" aria-expanded="false">☰</button>
     <nav class="mainnav" id="mainnav" aria-label="Grupos">
       <a href="#/libros" data-group="book"><span class="nav-icon">📚</span> Librería</a>
       <a href="#/juegos-de-mesa" data-group="boardgame"><span class="nav-icon">🎲</span> Juegos de mesa</a>
@@ -25,6 +26,7 @@
 
   <div class="layout">
     <aside class="sidenav" id="sidenav" aria-label="Secciones"></aside>
+    <div class="nav-backdrop" id="navBackdrop" hidden></div>
     <main id="app"></main>
   </div>
 

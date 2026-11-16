@@ -28,6 +28,7 @@ from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import calibre_opds
 import metadata
 
 ROOT = Path(__file__).resolve().parent
@@ -82,7 +83,12 @@ CREATE TABLE IF NOT EXISTS items (
   owned         INTEGER NOT NULL DEFAULT 1,
   wish_priority TEXT NOT NULL DEFAULT '',
   price         TEXT NOT NULL DEFAULT '',
-  release_date  TEXT NOT NULL DEFAULT ''
+  release_date  TEXT NOT NULL DEFAULT '',
+  calibre_id    TEXT NOT NULL DEFAULT ''   -- id del libro en Calibre-Web (si vino de allí)
+);
+-- libros de Calibre-Web que no quieres que se vuelvan a proponer
+CREATE TABLE IF NOT EXISTS calibre_ignored (
+  uid TEXT PRIMARY KEY
 );
 -- Series de libros: «completa» es un dato de la serie, no de cada libro.
 -- key = nombre normalizado (sin mayúsculas, tildes ni espacios repetidos).
@@ -146,6 +152,7 @@ ITEM_COLS = {
     "bookKind": "book_kind",    # libros: novel | light_novel | manga | comic
     # Deseados: owned = 0 → libro que quieres comprar (no cuenta en la biblioteca)
     "owned": "owned", "wishPriority": "wish_priority", "price": "price", "releaseDate": "release_date",
+    "calibreId": "calibre_id",
 }
 # Lectura de ítems: «serie completa» sale de la tabla de series
 ITEM_SELECT = ("SELECT i.*, COALESCE(s.complete, 0) AS series_live FROM items i "
@@ -187,7 +194,7 @@ class Database:
             self._migrate_reading_dates()
         if item_cols and "series_order" not in item_cols:
             self.conn.execute("ALTER TABLE items ADD COLUMN series_order TEXT NOT NULL DEFAULT ''")
-        for col, ddl in (("owned", "INTEGER NOT NULL DEFAULT 1"), ("wish_priority", "TEXT NOT NULL DEFAULT ''"),
+        for col, ddl in (("calibre_id", "TEXT NOT NULL DEFAULT ''"), ("owned", "INTEGER NOT NULL DEFAULT 1"), ("wish_priority", "TEXT NOT NULL DEFAULT ''"),
                          ("price", "TEXT NOT NULL DEFAULT ''"), ("release_date", "TEXT NOT NULL DEFAULT ''")):
             if item_cols and col not in item_cols:
                 self.conn.execute(f"ALTER TABLE items ADD COLUMN {col} {ddl}")
@@ -404,6 +411,7 @@ class Database:
             "readStart": read_start, "readEnd": read_end, "seriesComplete": series_complete,
             "physical": physical, "seriesOrder": series_order, "bookKind": book_kind,
             "owned": owned, "wishPriority": wish_priority, "price": price, "releaseDate": release_date,
+            "calibreId": text("calibreId", 200),
             "seriesKey": series_key(text("group")) if it["type"] == "book" else "",
             "genres": json.dumps(metadata._uniq([str(g)[:60] for g in genres], limit=15), ensure_ascii=False),
         }
@@ -654,7 +662,7 @@ class Database:
 
     # -------------------------------------------------------------- import / reset
     def _wipe(self, c):
-        for t in ("loans", "items", "patrons", "collections", "series", "upcoming"):
+        for t in ("loans", "items", "patrons", "collections", "series", "upcoming", "calibre_ignored"):
             c.execute(f"DELETE FROM {t}")
 
     def import_all(self, data):
@@ -1174,6 +1182,173 @@ class SeriesCheckJob(UpcomingJob):
                 self.st.update(running=False, current="", finished="done" if ok else "cancelled")
 
 
+# ------------------------------------------------------------------ Calibre-Web (OPDS)
+class CalibreJob:
+    """Revisa el catálogo OPDS de Calibre-Web, lo compara con la biblioteca y,
+    con tu visto bueno, añade los libros que faltan (en segundo plano)."""
+
+    def __init__(self, db, opds):
+        self.db, self.opds = db, opds
+        self.lock = threading.Lock()
+        self.cancelled = threading.Event()
+        self.results = {"new": [], "wished": [], "present": 0, "ignored": 0, "total": 0}
+        self.st = {"running": False, "phase": "", "total": 0, "done": 0, "current": "", "errors": [], "finished": "", "lastRun": ""}
+
+    def status(self):
+        with self.lock:
+            return dict(self.st, errors=list(self.st["errors"]), configured=self.opds.configured(), url=self.opds.url,
+                        results={**self.results, "new": list(self.results["new"]), "wished": list(self.results["wished"])})
+
+    def _begin(self, phase, target, *args):
+        if not self.opds.configured():
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Configura BIBLIOTECA_CALIBRE_WEB_URL (y usuario y contraseña) en el .env")
+        with self.lock:
+            if self.st["running"]:
+                raise ApiError(HTTPStatus.CONFLICT, "Ya hay una tarea de Calibre-Web en marcha")
+            self.st.update(running=True, phase=phase, total=0, done=0, current="", errors=[], finished="")
+        self.cancelled.clear()
+        threading.Thread(target=self._wrap, args=(target, *args), daemon=True, name="calibre").start()
+        return self.status()
+
+    def _wrap(self, fn, *args):
+        try:
+            fn(*args)
+            ok = not self.cancelled.is_set()
+        except metadata.SourceError as e:
+            self._note(f"Calibre-Web: {e}")
+            ok = False
+        except Exception as e:  # noqa: BLE001
+            self._note(f"Error inesperado: {e!r}"[:200])
+            ok = False
+        with self.lock:
+            self.st.update(running=False, current="", finished="done" if ok else "error")
+
+    def _note(self, msg):
+        with self.lock:
+            self.st["errors"] = (self.st["errors"] + [msg])[-30:]
+
+    def scan(self):
+        return self._begin("scan", self._scan)
+
+    def cancel(self):
+        self.cancelled.set()
+        return self.status()
+
+    # -------------------------------------------------------------- comparar
+    @staticmethod
+    def _title_key(t):
+        m = TITLE_NUM_RE.match(t or "")
+        t = (t or "")[m.end():] if m else (t or "")
+        return " ".join(sorted(metadata._words(re.split(r"[:(]", t)[0])))
+
+    def _scan(self):
+        def progress(n, total):
+            with self.lock:
+                self.st.update(done=n, total=total or n, current=f"Leyendo el catálogo: {n} libros")
+        books = self.opds.all_books(progress)
+        with self.lock:
+            self.st["current"] = "Comprobando qué libros has leído en Calibre-Web…"
+        read = self.opds.read_uids()
+        ignored = {r["uid"] for r in self.db.read("SELECT uid FROM calibre_ignored")}
+        items = [it for it in self.db.state()["items"] if it["type"] == "book"]
+        by_cal = {it["calibreId"]: it for it in items if it["calibreId"]}
+        by_isbn = {it["isbn"]: it for it in items if it["isbn"]}
+        by_title = {}
+        for it in items:
+            by_title.setdefault(self._title_key(it["title"]), []).append(it)
+        res = {"new": [], "wished": [], "present": 0, "ignored": 0, "total": len(books)}
+        for b in books:
+            b["read"] = b["uid"] in read
+            match = by_cal.get(b["uid"]) or (by_isbn.get(b["isbn"]) if b["isbn"] else None)
+            if not match:  # mismo título (sin números ni subtítulo) y algún apellido en común
+                aw = metadata._words(b["creators"])
+                for it in by_title.get(self._title_key(b["title"]), []):
+                    if not aw or not metadata._words(it["creators"]) or aw & metadata._words(it["creators"]):
+                        match = it
+                        break
+            if match and match["owned"]:
+                res["present"] += 1
+            elif match:
+                res["wished"].append({**b, "itemId": match["id"], "itemTitle": match["title"]})
+            elif b["uid"] in ignored:
+                res["ignored"] += 1
+            else:
+                res["new"].append(b)
+        res["new"].sort(key=lambda b: (b["creators"].lower(), b["group"].lower(), float(b["seriesOrder"] or 0), b["title"].lower()))
+        with self.lock:
+            self.results = res
+            self.st.update(done=len(books), total=len(books), lastRun=date.today().isoformat())
+
+    # -------------------------------------------------------------- añadir
+    def add(self, data):
+        uids = set(data.get("ids") or [])
+        if not uids:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "No has elegido ningún libro")
+        return self._begin("import", self._add, uids, truthy(data.get("markRead")))
+
+    def _add(self, uids, mark_read):
+        today = date.today().isoformat()
+        with self.lock:
+            new = [b for b in self.results["new"] if b["uid"] in uids]
+            wished = [b for b in self.results["wished"] if b["uid"] in uids]
+            self.st.update(total=len(new) + len(wished), done=0)
+        cid = next((c["id"] for c in self.db.state()["collections"] if c["type"] == "book"), None)
+        done_uids = set()
+        for b in new + wished:
+            if self.cancelled.is_set():
+                break
+            with self.lock:
+                self.st["current"] = b["title"]
+            cover = ""
+            if b["cover"]:
+                try:
+                    cover = metadata.store_cover(b["cover"], self.db.covers_dir, headers=self.opds.headers())
+                except metadata.SourceError as e:
+                    self._note(f"Portada · {b['title']}: {e}")
+            reading = {"readStart": today, "readEnd": today} if mark_read and b["read"] else {}
+            try:
+                if b.get("itemId"):  # estaba en Deseados: «ya lo tengo» (digital)
+                    self.db.update_item(b["itemId"], {"owned": True, "physical": False, "added": today, "wishPriority": "",
+                                                      "releaseDate": "", "calibreId": b["uid"], **({"cover": cover} if cover else {}), **reading})
+                else:
+                    group = b["group"]
+                    if group:  # si la serie ya existe, con tu nombre
+                        rows = self.db.read("SELECT name FROM series WHERE key = ?", (series_key(group),))
+                        group = rows[0]["name"] if rows else group
+                    self.db.create_item({
+                        "collectionId": cid, "type": "book", "title": b["title"], "creators": b["creators"], "isbn": b["isbn"],
+                        "publisher": b["publisher"], "publishDate": b["publishDate"], "description": b["description"],
+                        "genres": b["genres"], "group": group, "seriesOrder": b["seriesOrder"], "cover": cover,
+                        "owned": True, "physical": False, "bookKind": "novel", "added": today, "calibreId": b["uid"], **reading,
+                    })
+                done_uids.add(b["uid"])
+            except ApiError as e:
+                self._note(f"{b['title']}: {e.message}")
+            with self.lock:
+                self.st["done"] += 1
+        with self.lock:
+            self.results["new"] = [b for b in self.results["new"] if b["uid"] not in done_uids]
+            self.results["wished"] = [b for b in self.results["wished"] if b["uid"] not in done_uids]
+            self.results["present"] += len(done_uids)
+            self.st["added"] = len(done_uids)
+
+    def ignore(self, data):
+        uids = [str(u) for u in data.get("ids") or []]
+        with self.db.tx() as c:
+            for u in uids:
+                c.execute("INSERT OR IGNORE INTO calibre_ignored (uid) VALUES (?)", (u,))
+        with self.lock:
+            before = len(self.results["new"])
+            self.results["new"] = [b for b in self.results["new"] if b["uid"] not in set(uids)]
+            self.results["ignored"] += before - len(self.results["new"])
+        return self.status()
+
+    def unignore(self):
+        with self.db.tx() as c:
+            n = c.execute("DELETE FROM calibre_ignored").rowcount
+        return {"restored": n}
+
+
 # ------------------------------------------------------------------ HTTP
 def build_routes(db):
     R = []
@@ -1216,6 +1391,15 @@ def build_routes(db):
     route("GET", "/series/check")(lambda body: check.status())
     route("POST", "/series/check")(lambda body: check.start())
     route("POST", "/series/complete")(lambda body: db.set_series_complete(body))
+    cal = CalibreJob(db, calibre_opds.OPDS(os.environ.get("BIBLIOTECA_CALIBRE_WEB_URL", ""),
+                                           os.environ.get("BIBLIOTECA_CALIBRE_WEB_USER", ""),
+                                           os.environ.get("BIBLIOTECA_CALIBRE_WEB_PASSWORD", "")))
+    route("GET", "/calibre/sync")(lambda body: cal.status())
+    route("POST", "/calibre/sync")(lambda body: cal.scan())
+    route("POST", "/calibre/sync/cancel")(lambda body: cal.cancel())
+    route("POST", "/calibre/import")(lambda body: cal.add(body))
+    route("POST", "/calibre/ignore")(lambda body: cal.ignore(body))
+    route("POST", "/calibre/unignore")(lambda body: cal.unignore())
     route("POST", "/reset")(lambda body: db.reset())
     route("POST", "/wipe")(lambda body: db.wipe())
     return R

@@ -51,6 +51,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
   background: var(--accent); font-weight: 900;
 }
 .account-name { font-size: 14px; color: #c9d3de; }
+.menu-toggle {
+  display: none; align-items: center; justify-content: center; flex: none;
+  width: 38px; height: 38px; margin-left: -6px; border-radius: var(--radius);
+  color: #fff; font-size: 22px; line-height: 1;
+}
+.menu-toggle:hover, .menu-toggle[aria-expanded="true"] { background: var(--navy-2); }
+.nav-backdrop[hidden] { display: none; }
 .gear {
   width: 36px; height: 36px; border-radius: 50%;
   display: grid; place-items: center;
@@ -242,14 +249,20 @@ label.field > span { display: block; font-size: 12px; font-weight: 700; color: v
   .logo { font-size: 20px; }
   .mainnav { overflow-x: auto; }
   .mainnav a { padding: 8px 10px; font-size: 14px; }
-  /* el menú lateral pasa a ser una franja horizontal bajo la barra superior */
+  /* el menú lateral se abre como un panel desde la izquierda con el botón ☰ */
   .layout { flex-direction: column; align-items: stretch; }
+  .menu-toggle { display: inline-flex; }
   .sidenav {
-    top: 58px; z-index: 40; flex: none; min-height: 0;
-    flex-direction: row; overflow-x: auto; padding: 8px 12px;
-    border-right: 0; border-bottom: 1px solid var(--line);
+    position: fixed; top: 58px; left: 0; bottom: 0; z-index: 60;
+    width: min(280px, 82vw); min-height: 0; padding: 16px 12px 24px;
+    overflow-y: auto; overscroll-behavior: contain;
+    box-shadow: 0 8px 30px rgba(20, 30, 45, .25);
+    transform: translateX(-105%); transition: transform .2s ease; visibility: hidden;
   }
-  .side-title, .side-sep { display: none; }
+  .sidenav.open { transform: none; visibility: visible; }
+  .sidenav a { padding: 11px 10px; font-size: 15px; }
+  .nav-backdrop { position: fixed; inset: 58px 0 0 0; z-index: 55; background: rgba(15, 22, 30, .4); }
+  body.nav-open { overflow: hidden; }
   .two-col, .grid-3 { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
@@ -463,3 +476,29 @@ details.card .gap { box-shadow: none; padding: 4px 0; }
 .ac-item { display: flex; justify-content: space-between; gap: 10px; padding: 7px 12px; cursor: pointer; font-size: 14px; }
 .ac-item small { color: var(--muted); font-variant-numeric: tabular-nums; }
 .ac-item:hover, .ac-item.on { background: #efe8fb; color: #5b3fa0; }
+
+/* ---------- Calibre-Web ---------- */
+.cal-list { max-height: 420px; }
+.cal-row { border-bottom: 1px solid var(--line); padding: 6px 0; }
+.cal-row:last-child { border-bottom: 0; }
+.cal-genres .tag { font-size: 11px; }
+.cal-tools { font-size: 13px; margin-bottom: 6px; }
+#calibreCard h3 { font-size: 15px; margin: 12px 0 8px; }
+@media (max-width: 440px) {
+  .mainnav .nav-icon { display: none; }   /* con el botón ☰, así caben los tres grupos */
+  .mainnav a { padding: 8px 7px; }
+}
+@media (max-width: 380px) {
+  .topbar { gap: 6px; padding: 0 8px; }
+  .mainnav a { padding: 7px 5px; font-size: 12.5px; }
+}
+
+/* ---------- Ficha: valoración y notas en ventana aparte ---------- */
+.rating-input span.half { background: linear-gradient(90deg, var(--amber) 50%, #cfd6de 50%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.rating-input.big { font-size: 34px; gap: 4px; }
+.rate-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.rate-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 4px 0 2px; }
+.rate-summary .stars { font-size: 16px; }
+.rate-dlg { border: 0; border-radius: var(--radius); box-shadow: 0 10px 40px rgba(20, 30, 45, .3); padding: 20px 22px; width: min(480px, 92vw); color: var(--text); }
+.rate-dlg::backdrop { background: rgba(15, 22, 30, .45); }
+.rate-dlg h3 { margin: 0 0 14px; font-size: 18px; }

@@ -223,7 +223,22 @@
   let currentSection = '';
   let readPeriodNext = null; // periodo de lectura (AAAA o AAAA-MM) que pide el panel al ir a «Leído»
   let fixedStatus = ''; // colección predefinida de la librería (Quiero leer, Leyendo…)
-  window.addEventListener('hashchange', () => { closeModal(); route(); });
+  window.addEventListener('hashchange', () => { closeModal(); setNav(false); route(); });
+
+  // Móvil: el menú lateral (Catálogo, Añadir, Deseados…) se abre con el botón ☰
+  function setNav(open) {
+    $('#sidenav').classList.toggle('open', open);
+    $('#navBackdrop').hidden = !open;
+    $('#menuToggle').setAttribute('aria-expanded', String(open));
+    $('#menuToggle').setAttribute('aria-label', open ? 'Cerrar menú' : 'Abrir menú');
+    $('#menuToggle').textContent = open ? '✕' : '☰';
+    document.body.classList.toggle('nav-open', open);
+  }
+  $('#menuToggle').addEventListener('click', () => setNav(!$('#sidenav').classList.contains('open')));
+  $('#navBackdrop').addEventListener('click', () => setNav(false));
+  $('#sidenav').addEventListener('click', (e) => { if (e.target.closest('a')) setNav(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#sidenav').classList.contains('open')) setNav(false); });
+  window.matchMedia('(min-width: 901px)').addEventListener('change', (m) => { if (m.matches) setNav(false); });
 
   function renderSideNav(g, active) {
     const nav = $('#sidenav');
@@ -684,33 +699,16 @@
           <label class="field"><span>Nº en la serie</span><input class="input" name="seriesOrder" value="${esc(it.seriesOrder ?? '')}" inputmode="decimal" maxlength="7" placeholder="p. ej. 1, 0.5, 8.5" ${it.group ? '' : 'disabled'}>
             <small class="muted" id="orderHint" style="display:block;margin-top:4px">${it.group ? 'Orden dentro de la serie: hasta 3 cifras enteras y 3 decimales.' : 'Pon primero el nombre de la serie.'}</small></label>
           <div class="field"><span class="field-lbl">Serie completa</span><label class="switch"><input type="checkbox" name="seriesComplete" ${it.seriesComplete ? 'checked' : ''}><i></i><b>${it.seriesComplete ? 'Sí' : 'No'}</b></label></div>
-          <label class="field"><span>Inicio de lectura</span><input class="input" type="date" name="readStart" value="${esc(it.readStart)}"></label>
-          <label class="field"><span>Fin de lectura</span><input class="input" type="date" name="readEnd" value="${esc(it.readEnd)}"></label>
-          <label class="field"><span>Tipo de libro</span><select class="input" name="bookKind">${Object.entries(BOOK_KINDS).map(([k, v]) => `<option value="${k}" ${kindOf(it) === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
           <div class="field"><span class="field-lbl">Libro físico</span><label class="switch"><input type="checkbox" name="physical" ${it.physical ? 'checked' : ''}><i></i><b>${it.physical ? 'Sí' : 'No'}</b></label>
             <small class="muted" style="display:block;margin-top:4px">No = digital. Solo se prestan los físicos.</small></div>
+          <label class="field"><span>Tipo de libro</span><select class="input" name="bookKind">${Object.entries(BOOK_KINDS).map(([k, v]) => `<option value="${k}" ${kindOf(it) === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
           <div class="field"><span class="field-lbl">Abandonado</span><label class="switch"><input type="checkbox" name="abandoned" ${it.status === 'abandoned' ? 'checked' : ''}><i></i><b>${it.status === 'abandoned' ? 'Sí' : 'No'}</b></label></div>
-          <div class="field"><span class="field-lbl">Estado</span><div id="stateHint" style="padding-top:8px"></div></div>
+          <label class="field"><span>Inicio de lectura</span><input class="input" type="date" name="readStart" value="${esc(it.readStart)}"></label>
+          <label class="field"><span>Fin de lectura</span><input class="input" type="date" name="readEnd" value="${esc(it.readEnd)}"></label>
         </div>`;
     openModal(`
       <h2>${isNew ? 'Nuevo ítem' : 'Editar ítem'}</h2>
       <form id="editForm">
-        ${isBook ? '' : `<label class="field"><span>Colección (${TYPES[it.type].plural.toLowerCase()})</span><select class="input" name="collectionId">${groupCollections(it.type).map((c) => `<option value="${c.id}" ${c.id === it.collectionId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>`}
-        <label class="field"><span>Título *</span><input class="input" name="title" required value="${esc(it.title)}"></label>
-        <div class="grid-2">
-          <label class="field"><span>${TYPES[it.type].creator}</span><input class="input" name="creators" value="${esc(it.creators)}"></label>
-          <label class="field"><span>${TYPES[it.type].code}</span><input class="input" name="isbn" value="${esc(it.isbn)}"></label>
-          <label class="field"><span>Editorial / estudio</span><input class="input" name="publisher" value="${esc(it.publisher)}"></label>
-          <label class="field"><span>${TYPES[it.type].published}</span><input class="input" name="publishDate" value="${esc(it.publishDate)}" placeholder="AAAA o AAAA-MM-DD"></label>
-          <label class="field"><span>${TYPES[it.type].length}</span><input class="input" name="length" value="${esc(it.length)}" ${isBook ? 'inputmode="numeric"' : ''}></label>
-          ${isBook ? '' : `<label class="field"><span>Serie / grupo</span><input class="input" name="group" value="${esc(it.group)}"></label>
-          <label class="field"><span>Estado</span><select class="input" name="status">${Object.entries(STATUSES).map(([k, v]) => `<option value="${k}" ${k === it.status ? 'selected' : ''}>${v}</option>`).join('')}</select></label>`}
-          <label class="field"><span>Copias</span><input class="input" type="number" min="1" name="copies" value="${esc(it.copies)}"></label>
-        </div>
-        ${isBook ? bookFields : ''}
-        <label class="field"><span>Valoración</span><span class="rating-input" id="ratingInput">${[1, 2, 3, 4, 5].map((n) => `<span data-n="${n}">★</span>`).join('')}</span> <button type="button" class="icon-btn muted" id="ratingClear">borrar</button></label>
-        <div class="field ac-field"><span class="field-lbl">Géneros (separados por comas)</span><input class="input" name="genres" value="${esc((it.genres || []).join(', '))}" placeholder="p. ej. Fantasía, Romance" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false"><div class="ac-list" role="listbox" hidden></div></div>
-        <label class="field"><span>Etiquetas (separadas por comas)</span><input class="input" name="tags" value="${esc(it.tags.join(', '))}"></label>
         <div class="field"><span class="field-lbl">Portada</span>
           <div class="cover-edit">
             <div class="cover-prev" id="coverPrev"></div>
@@ -725,20 +723,66 @@
             </div>
           </div>
         </div>
+        ${isBook ? '' : `<label class="field"><span>Colección (${TYPES[it.type].plural.toLowerCase()})</span><select class="input" name="collectionId">${groupCollections(it.type).map((c) => `<option value="${c.id}" ${c.id === it.collectionId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>`}
+        <label class="field"><span>Título *</span><input class="input" name="title" required value="${esc(it.title)}"></label>
+        <div class="grid-2">
+          <label class="field"><span>${TYPES[it.type].creator}</span><input class="input" name="creators" value="${esc(it.creators)}"></label>
+          <label class="field"><span>${TYPES[it.type].code}</span><input class="input" name="isbn" value="${esc(it.isbn)}"></label>
+          <label class="field"><span>Editorial / estudio</span><input class="input" name="publisher" value="${esc(it.publisher)}"></label>
+          <label class="field"><span>${TYPES[it.type].published}</span><input class="input" name="publishDate" value="${esc(it.publishDate)}" placeholder="AAAA o AAAA-MM-DD"></label>
+          <label class="field"><span>${TYPES[it.type].length}</span><input class="input" name="length" value="${esc(it.length)}" ${isBook ? 'inputmode="numeric"' : ''}></label>
+          ${isBook ? '' : `<label class="field"><span>Serie / grupo</span><input class="input" name="group" value="${esc(it.group)}"></label>
+          <label class="field"><span>Estado</span><select class="input" name="status">${Object.entries(STATUSES).map(([k, v]) => `<option value="${k}" ${k === it.status ? 'selected' : ''}>${v}</option>`).join('')}</select></label>`}
+        </div>
+        ${isBook ? bookFields : ''}
+        <div class="field ac-field"><span class="field-lbl">Géneros (separados por comas)</span><input class="input" name="genres" value="${esc((it.genres || []).join(', '))}" placeholder="p. ej. Fantasía, Romance" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false"><div class="ac-list" role="listbox" hidden></div></div>
+        <label class="field"><span>Etiquetas (separadas por comas)</span><input class="input" name="tags" value="${esc(it.tags.join(', '))}"></label>
         <label class="field"><span>Descripción</span><textarea class="input" name="description" rows="3" maxlength="5000">${esc(it.description)}</textarea></label>
-        <label class="field"><span>Notas</span><textarea class="input" name="notes" rows="2">${esc(it.notes)}</textarea></label>
+        <input type="hidden" name="notes" value="${esc(it.notes)}">
+        <div class="rate-summary"><button type="button" class="btn secondary" id="rateBtn"></button><span class="muted" id="rateInfo"></span></div>
         <div class="detail-actions"><button class="btn" type="submit">Guardar</button><button class="btn secondary" type="button" id="cancelEdit">Cancelar</button></div>
-      </form>`);
+      </form>
+      <dialog class="rate-dlg" id="rateDlg">
+        <form method="dialog" id="rateForm">
+          <h3>⭐ Valoración y notas</h3>
+          <div class="field"><span class="field-lbl">Valoración</span>
+            <div class="rate-row"><span class="rating-input big" id="ratingInput">${[1, 2, 3, 4, 5].map((n) => `<span data-n="${n}" role="button" aria-label="${n} estrellas">★</span>`).join('')}</span>
+              <span class="muted" id="ratingText"></span> <button type="button" class="icon-btn muted" id="ratingClear">borrar</button></div>
+            <small class="muted">Pulsa dos veces la misma estrella para poner media (★★★½).</small></div>
+          <label class="field"><span>Notas</span><textarea class="input" id="notesInput" rows="6" placeholder="Tus notas sobre este libro…"></textarea></label>
+          <div class="detail-actions"><button class="btn" value="ok" type="submit">Aceptar</button><button class="btn secondary" value="cancel" type="button" id="rateCancel">Cancelar</button></div>
+        </form>
+      </dialog>`);
     const f = $('#editForm');
-    const paint = () => $$('#ratingInput span').forEach((s) => s.classList.toggle('on', +s.dataset.n <= rating));
-    paint();
-    $('#ratingInput').onclick = (e) => { const n = +e.target.dataset.n; if (n) { rating = rating === n ? n - 0.5 : n; paint(); } };
-    $('#ratingClear').onclick = () => { rating = 0; paint(); };
+    // Valoración y notas en su ventana: se guardan con el resto al pulsar «Guardar»
+    const dlg = $('#rateDlg');
+    let draft = rating;
+    const summary = () => {
+      const has = rating || f.notes.value.trim();
+      $('#rateBtn').textContent = has ? '⭐ Editar valoración y notas' : '⭐ Añadir valoración y notas';
+      $('#rateInfo').innerHTML = [rating ? `<span class="stars">${stars(rating)}</span>` : '', f.notes.value.trim() ? '📝 con notas' : ''].filter(Boolean).join(' · ');
+    };
+    const paint = () => {
+      $$('#ratingInput span').forEach((s) => {
+        const n = +s.dataset.n;
+        s.classList.toggle('on', n <= Math.floor(draft));
+        s.classList.toggle('half', n === Math.ceil(draft) && draft % 1 !== 0);
+      });
+      $('#ratingText').textContent = draft ? `${String(draft).replace('.', ',')} de 5` : 'Sin valorar';
+    };
+    summary();
+    $('#rateBtn').onclick = () => { draft = rating; $('#notesInput').value = f.notes.value; paint(); dlg.showModal(); };
+    $('#ratingInput').onclick = (e) => { const n = +e.target.dataset.n; if (n) { draft = draft === n ? n - 0.5 : n; paint(); } };
+    $('#ratingClear').onclick = () => { draft = 0; paint(); };
+    $('#rateCancel').onclick = () => dlg.close('cancel');
+    dlg.addEventListener('close', () => {
+      if (dlg.returnValue === 'ok') { rating = draft; f.notes.value = $('#notesInput').value; summary(); }
+    });
+    // Esc dentro de la ventana cierra solo la ventana, no la ficha
+    dlg.addEventListener('keydown', (e) => { if (e.key === 'Escape') e.stopPropagation(); });
     if (isBook) {
       const hint = () => {
-        const st = f.abandoned.checked ? 'abandoned' : f.readEnd.value ? 'completed' : f.readStart.value ? 'inprogress' : 'notbegun';
-        $('#stateHint').innerHTML = `<span class="status status-${st}">${BOOK_STATES[st].label}</span>`;
-        $$('.switch', f).forEach((sw) => (sw.querySelector('b').textContent = sw.querySelector('input').checked ? 'Sí' : 'No'));
+        $$('.switch', f).forEach((sw) => { if (!sw.closest('.wish-box')) sw.querySelector('b').textContent = sw.querySelector('input').checked ? 'Sí' : 'No'; });
       };
       hint();
       f.wish.addEventListener('change', () => { $('#wishFields').hidden = !f.wish.checked; });
@@ -805,7 +849,7 @@
         d.seriesOrder = order;
         if (!d.physical && activeLoan(it.id)) { toast('Está prestado: registra la devolución antes de marcarlo como digital'); return; }
       }
-      const payload = { ...it, ...d, tags: d.tags.split(',').map((s) => s.trim()).filter(Boolean), genres: d.genres.split(',').map((s) => s.trim()).filter(Boolean), copies: Math.max(1, +d.copies || 1), rating };
+      const payload = { ...it, ...d, tags: d.tags.split(',').map((s) => s.trim()).filter(Boolean), genres: d.genres.split(',').map((s) => s.trim()).filter(Boolean), copies: Math.max(1, +it.copies || 1), rating };
       const exists = state.items.some((x) => x.id === it.id);
       const btn = f.querySelector('[type=submit]');
       btn.disabled = true;
@@ -2010,6 +2054,76 @@
     poll();
   }
 
+  // Ajustes → Calibre-Web: revisar su catálogo (OPDS) y añadir los libros que faltan
+  let calibrePoll = null;
+  async function renderCalibre(root) {
+    clearTimeout(calibrePoll);
+    const box = $('#calibreBody', root);
+    if (!box) return;
+    let st;
+    try { st = await api('GET', '/calibre/sync'); } catch (e) { box.innerHTML = '<p class="overdue">No se pudo consultar el servidor.</p>'; return; }
+    if (!$('#calibreBody', root)) return;
+    const r = st.results;
+    const pct = st.total ? Math.round((st.done / st.total) * 100) : 0;
+    const row = (b, kind) => `<label class="check-row cal-row"><input type="checkbox" data-uid="${esc(b.uid)}" data-kind="${kind}" checked>
+      <span><b>${esc(b.title)}</b>${kind === 'wished' && b.itemTitle !== b.title ? ` <span class="muted">(en Deseados: ${esc(b.itemTitle)})</span>` : ''}
+        <span class="muted"> · ${esc(b.creators || 'sin autor')}${b.group ? ` · ${esc(b.group)}${b.seriesOrder ? ` nº ${esc(b.seriesOrder)}` : ''}` : ''}</span>
+        ${b.read ? ' <span class="status status-completed">Leído en Calibre-Web</span>' : ''}
+        ${(b.genres || []).length ? `<br><span class="cal-genres">${b.genres.map((g) => `<span class="tag genre">${esc(g)}</span>`).join(' ')}</span>` : ''}
+        ${(b.formats || []).length ? ` <small class="muted">${esc(b.formats.join(', '))}</small>` : ''}</span></label>`;
+    const readCount = [...r.new, ...r.wished].filter((b) => b.read).length;
+    box.innerHTML = !st.configured
+      ? `<p class="muted">Revisa los libros de tu Calibre-Web (por su catálogo <b>OPDS</b>) y añade a la biblioteca los que no tienes.</p>
+         <p class="overdue" style="margin-bottom:0">Falta configurarlo: añade <code>BIBLIOTECA_CALIBRE_WEB_URL</code>, <code>BIBLIOTECA_CALIBRE_WEB_USER</code> y <code>BIBLIOTECA_CALIBRE_WEB_PASSWORD</code> al <code>.env</code> del servidor y reinicia con <code>docker compose up -d</code>.</p>`
+      : `<p class="muted">Revisa los libros de <b>${esc(st.url)}</b> (catálogo OPDS) y añade a la biblioteca los que no tienes: como <b>digitales</b>, en <b>Quiero leer</b>, con su serie, géneros (etiquetas de Calibre) y portada. Nada se añade sin que lo elijas.</p>
+        <div class="detail-actions" style="margin-top:0">
+          ${st.running ? '<button class="btn secondary" id="calStop">Detener</button>' : '<button class="btn" id="calScan">🔄 Revisar Calibre-Web</button>'}
+          ${st.lastRun && !st.running ? `<span class="muted" style="align-self:center;font-size:13px">Última revisión: ${fmtDate(st.lastRun)}</span>` : ''}
+        </div>
+        ${st.running ? `<div style="margin-top:12px"><div class="bar" style="margin-bottom:8px"><div style="width:${pct || 6}%"></div></div>
+          <p style="margin:0">${st.phase === 'import' ? `Añadiendo ${st.done} de ${st.total}` : ''} <span class="muted">${esc(st.current || 'Conectando…')}</span></p></div>` : ''}
+        ${st.errors.length ? `<p class="overdue" style="font-size:13px">${st.errors.slice(-6).map(esc).join('<br>')}</p>` : ''}
+        ${!st.running && st.lastRun ? `
+          <p style="margin:14px 0 8px"><b>${r.total}</b> libros en Calibre-Web · <b>${r.present}</b> ya en tu biblioteca · <b>${r.new.length}</b> nuevos${r.wished.length ? ` · <b>${r.wished.length}</b> en Deseados` : ''}${r.ignored ? ` · ${r.ignored} descartados (<a href="#" id="calUnignore">volver a proponerlos</a>)` : ''}</p>
+          ${r.wished.length ? `<h3>Están en 🪄 Deseados → pasarán a tu biblioteca (digital)</h3><div class="check-list">${r.wished.map((b) => row(b, 'wished')).join('')}</div>` : ''}
+          ${r.new.length ? `<h3 style="margin-top:14px">Nuevos</h3>
+            <div class="cal-tools"><a href="#" data-all="1">Marcar todos</a> · <a href="#" data-all="0">Ninguno</a></div>
+            <div class="check-list cal-list">${r.new.map((b) => row(b, 'new')).join('')}</div>` : ''}
+          ${r.new.length || r.wished.length ? `
+            ${readCount ? `<label class="check-row" style="margin-top:10px"><input type="checkbox" id="calRead"> <span>Marcar como <b>leídos</b> (con fecha de hoy) los ${readCount} que están leídos en Calibre-Web</span></label>` : ''}
+            <div class="detail-actions"><button class="btn" id="calAdd">Añadir seleccionados</button>
+              ${r.new.length ? '<button class="btn secondary" id="calIgnore">No volver a proponer los seleccionados</button>' : ''}</div>`
+          : '<p>✨ Tu biblioteca ya tiene todos los libros de Calibre-Web.</p>'}` : ''}`;
+    const go = (sel, fn) => { const el = $(sel, box); if (el) el.onclick = fn; };
+    go('#calScan', async () => { await api('POST', '/calibre/sync'); renderCalibre(root); });
+    go('#calStop', async () => { await api('POST', '/calibre/sync/cancel'); renderCalibre(root); });
+    go('#calUnignore', async (e) => { e.preventDefault(); await api('POST', '/calibre/unignore'); await api('POST', '/calibre/sync'); renderCalibre(root); });
+    $$('[data-all]', box).forEach((a) => (a.onclick = (e) => { e.preventDefault(); $$('.cal-list input', box).forEach((c) => (c.checked = a.dataset.all === '1')); }));
+    const picked = () => $$('[data-uid]:checked', box).map((c) => c.dataset.uid);
+    go('#calAdd', async () => {
+      const ids = picked();
+      if (!ids.length) { toast('No has elegido ningún libro'); return; }
+      await api('POST', '/calibre/import', { ids, markRead: !!$('#calRead', box)?.checked });
+      renderCalibre(root);
+    });
+    go('#calIgnore', async () => {
+      const ids = $$('[data-kind="new"]:checked', box).map((c) => c.dataset.uid);
+      if (!ids.length) { toast('No has elegido ningún libro'); return; }
+      if (!confirm(`¿No volver a proponer ${ids.length} libro${ids.length === 1 ? '' : 's'}?`)) return;
+      await api('POST', '/calibre/ignore', { ids });
+      renderCalibre(root);
+    });
+    if (st.running) calibrePoll = setTimeout(async () => {
+      if (!$('#calibreBody', root)) return;
+      const now = await api('GET', '/calibre/sync');
+      if (!now.running) {
+        await reload();
+        if (now.phase === 'import' && now.added) toast(`${now.added} libro${now.added === 1 ? '' : 's'} añadido${now.added === 1 ? '' : 's'} desde Calibre-Web`);
+      }
+      renderCalibre(root);
+    }, 1500);
+  }
+
   function renderSettings(root, tab = 'general') {
     if (tab === 'usuarios') { renderPatrons(root); return; }
     root.innerHTML = `
@@ -2040,6 +2154,10 @@
           <div class="detail-actions" style="margin-top:0"><button class="btn" id="bulkGo">Completar toda la librería</button><button class="btn secondary" id="bulkStop" hidden>Detener</button></div>
           <div id="bulkStatus" style="margin-top:12px"></div>
         </div>
+        <div class="card" style="grid-column:1 / -1" id="calibreCard">
+          <h2>Calibre-Web</h2>
+          <div id="calibreBody"><p class="muted">Cargando…</p></div>
+        </div>
         <div class="card" style="grid-column:1 / -1">
           <h2>Importar CSV</h2>
           <p class="muted">Añade ítems desde un CSV sin borrar nada: la <b>exportación de Libib</b>, la de «Exportar todo a CSV» o uno propio.
@@ -2055,6 +2173,7 @@
       await reload(); save(); toast(msg);
     };
     renderBulk(root);
+    renderCalibre(root);
     $('#expJson', root).onclick = async () => download(`biblioteca-${today()}.json`, JSON.stringify(await api('GET', '/export'), null, 2), 'application/json');
     $('#expCsv', root).onclick = () => download(`biblioteca-${today()}.csv`, toCsv(state.items), 'text/csv');
     $('#impCsv', root).onchange = (e) => {

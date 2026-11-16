@@ -509,11 +509,11 @@ COVER_RE = re.compile(r"^[0-9a-f]{24}\.(jpg|png|webp|gif)$")
 _EXT = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
 
 
-def store_cover(url, covers_dir):
+def store_cover(url, covers_dir, headers=None):
     """Descarga la imagen y la guarda en el servidor. Devuelve '/covers/<archivo>'."""
     if not re.match(r"^https?://", str(url or ""), re.I):
         raise SourceError("la portada debe ser una dirección http(s)")
-    status, headers, _, body = _request(url, headers={"Accept": "image/*"}, timeout=25, limit=MAX_COVER_BYTES)
+    status, headers, _, body = _request(url, headers={"Accept": "image/*", **(headers or {})}, timeout=25, limit=MAX_COVER_BYTES)
     if status >= 400:
         raise SourceError(f"no se pudo descargar la portada (HTTP {status})")
     ctype = (headers.get("Content-Type") or "").split(";")[0].strip().lower()
