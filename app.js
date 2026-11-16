@@ -38,6 +38,10 @@
     prestamos: SECTIONS.prestamos,
     panel: SECTIONS.panel,
   };
+  // Tipo de libro: novela convencional, novela ligera, manga o cómic
+  const BOOK_KINDS = { novel: 'Novela', light_novel: 'Novela ligera', manga: 'Manga', comic: 'Cómic' };
+  const kindOf = (it) => (BOOK_KINDS[it.bookKind] ? it.bookKind : 'novel');
+  const kindTag = (it) => `<span class="ktag k-${kindOf(it)}">${BOOK_KINDS[kindOf(it)]}</span>`;
   const sectionsFor = (g) => (g === 'book' ? BOOK_SECTIONS : SECTIONS);
   const STATUSES = {
     notbegun: 'No empezado',
@@ -78,7 +82,19 @@
   const seriesKeyOf = (name) => norm(name).replace(/\s+/g, ' ').trim();
   const cleanIsbn = (s) => String(s ?? '').replace(/[^0-9Xx]/g, '').toUpperCase();
   const addDays = (iso, n) => { const d = new Date(iso); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
-  const fmtDate = (iso) => iso ? new Date(iso + (iso.length === 10 ? 'T00:00:00' : '')).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+  // Fechas en pantalla: dd/mm/aaaa (en la base de datos siguen en AAAA-MM-DD)
+  const fmtDate = (iso) => {
+    const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : iso ? esc(iso) : '—';
+  };
+  // Fecha de publicación: puede ser AAAA-MM-DD, AAAA-MM o solo el año
+  const fmtPub = (s) => {
+    s = String(s || '').trim();
+    let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+    m = s.match(/^(\d{4})-(\d{2})$/);
+    return m ? `${m[2]}/${m[1]}` : s;
+  };
   const stars = (r) => r ? '★'.repeat(Math.floor(r)) + (r % 1 ? '½' : '') + '<span style="color:#cfd6de">' + '★'.repeat(5 - Math.ceil(r)) + '</span>' : '';
 
   function toast(msg) {
@@ -101,7 +117,7 @@
   // Los datos viven en la base de datos SQLite del servidor (server.py).
   // `state` es una copia en memoria; en localStorage solo se guardan las
   // preferencias de vista (orden, filtros, colección activa…).
-  const DEFAULT_UI = { group: 'book', collections: {}, view: 'cover', sort: 'title', dir: 1, status: '', tag: '', letter: '', q: '', author: '', genre: '', allCollections: false };
+  const DEFAULT_UI = { group: 'book', collections: {}, view: 'cover', sort: 'title', dir: 1, status: '', tag: '', letter: '', q: '', author: '', genre: '', kind: '', allCollections: false };
   let state = { collections: [], items: [], patrons: [], loans: [], ui: loadUi() };
 
   function loadUi() {
@@ -187,11 +203,11 @@
     const secs = sectionsFor(g);
     const section = secs[second] ? second : 'catalogo';
     if (!g || (second && !secs[second])) { location.replace(link(section, g || group())); return; }
-    if (g !== group()) { const u = ui(); u.group = g; u.letter = ''; u.tag = ''; u.q = ''; u.status = ''; u.author = ''; u.genre = ''; }
+    if (g !== group()) { const u = ui(); u.group = g; u.letter = ''; u.tag = ''; u.q = ''; u.status = ''; u.author = ''; u.genre = ''; u.kind = ''; }
     save();
     $('#gear').classList.remove('active');
     $$('.mainnav a').forEach((a) => a.classList.toggle('active', a.dataset.group === g));
-    if (section !== currentSection) { ui().letter = ''; currentSection = section; if (section === 'anadir') addPhysical = false; }
+    if (section !== currentSection) { ui().letter = ''; currentSection = section; if (section === 'anadir') { addPhysical = false; addKind = 'novel'; } }
     fixedStatus = secs[section].status || '';
     renderSideNav(g, section);
     (fixedStatus ? renderLibrary : sections[section])(root);
@@ -238,6 +254,10 @@
     if (location.hash === target) route(); else location.hash = target;
     window.scrollTo(0, 0);
   }
+  document.addEventListener('click', (e) => {
+    const menu = $('#colsMenu');
+    if (menu && !menu.hidden && !e.target.closest('.cols-wrap')) menu.hidden = true;
+  });
   // en fase de captura: el clic en un autor no abre la ficha del libro que lo contiene
   document.addEventListener('click', (e) => {
     const a = e.target.closest('[data-author]');
@@ -262,7 +282,7 @@
 
   function matches(it, { ops, free }) {
     const fields = {
-      title: it.title, author: it.creators, creator: it.creators, tag: it.tags.join(' '), genre: (it.genres || []).join(' '), genero: (it.genres || []).join(' '), isbn: cleanIsbn(it.isbn),
+      title: it.title, author: it.creators, creator: it.creators, tag: it.tags.join(' '), genre: (it.genres || []).join(' '), genero: (it.genres || []).join(' '), kind: it.type === 'book' ? BOOK_KINDS[kindOf(it)] : '', tipo: it.type === 'book' ? BOOK_KINDS[kindOf(it)] : '', isbn: cleanIsbn(it.isbn),
       status: statusLabel(it), group: it.group, publisher: it.publisher, notes: it.notes,
     };
     for (const [k, v] of ops) {
@@ -306,6 +326,7 @@
       (!isBook || u.view !== 'summary' || it.physical) && // «Mi librería»: solo libros físicos
       (!u.tag || it.tags.includes(u.tag)) &&
       (!u.genre || (it.genres || []).includes(u.genre)) &&
+      (!isBook || !u.kind || kindOf(it) === u.kind) &&
       (!u.author || authorsOf(it).some((a) => norm(a) === norm(u.author))) &&
       matches(it, q));
     list.sort((a, b) => {
@@ -364,6 +385,11 @@
         <div class="seg" id="viewSeg">
           ${(isBook ? ['cover', 'list', 'series', 'summary'] : ['cover', 'list', 'summary']).map((v) => `<button data-view="${v}" class="${u.view === v ? 'on' : ''}" ${v === 'summary' && isBook ? 'title="Solo los libros físicos"' : ''}>${{ cover: '▦ Portadas', list: '☰ Lista', summary: isBook ? '🏠 Mi librería' : '▤ Resumen', series: '📚 Series' }[v]}</button>`).join('')}
         </div>
+        ${u.view === 'list' ? `<div class="cols-wrap"><button class="btn small secondary" id="colsBtn" type="button">☷ Columnas ▾</button>
+          <div class="cols-menu" id="colsMenu" hidden>
+            <div class="muted" style="font-size:12px;margin-bottom:6px">Siempre: Título, ${esc(T().creator)}, Fecha añadido, Estado y Géneros</div>
+            ${listColumns().filter((c) => c.opt).map((c) => `<label><input type="checkbox" data-col="${c.id}" ${c.show ? 'checked' : ''}> ${c.optLabel || c.label}</label>`).join('')}
+          </div></div>` : ''}
         <div class="sort">
           <span class="muted">Ordenar:</span> <select id="sortSel">${Object.entries(sorts).map(([k, v]) => `<option value="${k}" ${u.sort === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
           <button class="icon-btn" id="sortDir" title="Invertir orden">${u.dir === 1 ? '↑' : '↓'}</button>
@@ -371,11 +397,13 @@
       </div>
       <div class="filters-row">
         ${fixedStatus ? '' : `<select id="fStatus"><option value="">Todos los estados</option>${Object.entries(names).map(([k, v]) => `<option value="${k}" ${u.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`}
+        ${isBook ? `<select id="fKind"><option value="">Todos los tipos</option>${Object.entries(BOOK_KINDS).map(([k, v]) => `<option value="${k}" ${u.kind === k ? 'selected' : ''}>${v}</option>`).join('')}</select>` : ''}
         <select id="fGenre"><option value="">Todos los géneros</option>${allGenres.map((t) => `<option ${u.genre === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
         ${allTags.length || u.tag ? `<select id="fTag"><option value="">Todas las etiquetas</option>${allTags.map((t) => `<option ${u.tag === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : ''}
         ${isBook ? '' : `<label class="muted" style="font-size:13px;display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="allColl" ${u.allCollections ? 'checked' : ''}> Buscar en todas las colecciones</label>`}
         ${u.status && !fixedStatus ? `<span class="chip">${names[u.status]}<button data-clear="status">×</button></span>` : ''}
         ${u.author ? `<span class="chip">${esc(T().creator.replace('/es', ''))}: ${esc(u.author)}<button data-clear="author" title="Quitar filtro">×</button></span>` : ''}
+        ${isBook && u.kind ? `<span class="chip">Tipo: ${BOOK_KINDS[u.kind]}<button data-clear="kind">×</button></span>` : ''}
         ${u.genre ? `<span class="chip">Género: ${esc(u.genre)}<button data-clear="genre">×</button></span>` : ''}
         ${u.tag ? `<span class="chip">#${esc(u.tag)}<button data-clear="tag">×</button></span>` : ''}
         ${u.letter ? `<span class="chip">Letra: ${esc(u.letter)}<button data-clear="letter">×</button></span>` : ''}
@@ -409,8 +437,20 @@
     if ($('#fStatus', root)) $('#fStatus', root).onchange = (e) => set('status', e.target.value);
     if ($('#fTag', root)) $('#fTag', root).onchange = (e) => set('tag', e.target.value);
     $('#fGenre', root).onchange = (e) => set('genre', e.target.value);
+    if ($('#fKind', root)) $('#fKind', root).onchange = (e) => set('kind', e.target.value);
     if ($('#allColl', root)) $('#allColl', root).onchange = (e) => set('allCollections', e.target.checked);
     $$('#viewSeg button', root).forEach((b) => (b.onclick = () => set('view', b.dataset.view)));
+    const colsBtn = $('#colsBtn', root);
+    if (colsBtn) {
+      const menu = $('#colsMenu', root);
+      colsBtn.onclick = (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; };
+      menu.onclick = (e) => e.stopPropagation();
+      menu.onchange = () => {
+        u.listCols = { ...(u.listCols || {}), [group()]: $$('[data-col]', menu).filter((c) => c.checked).map((c) => c.dataset.col) };
+        save();
+        $('#items', root).innerHTML = itemsHtml(visibleItems());
+      };
+    }
     $$('[data-clear]', root).forEach((b) => (b.onclick = () => set(b.dataset.clear, '')));
     $$('.alpha button', root).forEach((b) => (b.onclick = () => set('letter', b.dataset.letter)));
     root.onclick = async (e) => {
@@ -439,23 +479,17 @@
     }
     const v = ui().view;
     if (v === 'list') {
-      return `<table class="list-table"><thead><tr><th></th><th>Título</th><th>${T().creator}</th><th class="hide-sm">Publicado</th>${group() === 'book' ? '<th class="hide-sm">Formato</th>' : ''}<th class="hide-sm">Valoración</th><th>Estado</th></tr></thead><tbody>
-        ${list.map((it) => `<tr class="row" data-item="${it.id}">
-          <td>${coverUrl(it) ? `<img class="thumb" src="${esc(coverUrl(it))}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<div class="thumb"></div>'}</td>
-          <td><b>${esc(it.title)}</b>${activeLoan(it.id) ? ' <span class="status" style="background:#fdf1dc;color:#a8701a">Prestado</span>' : ''}</td>
-          <td>${authorLinks(it)}</td>
-          <td class="hide-sm">${esc(it.publishDate)}</td>
-          ${it.type === 'book' ? `<td class="hide-sm">${formatTag(it)}</td>` : ''}
-          <td class="hide-sm"><span class="stars">${stars(it.rating)}</span></td>
-          <td><span class="status status-${it.status}">${statusLabel(it)}</span></td></tr>`).join('')}
-        </tbody></table>`;
+      const cols = listColumns().filter((c) => c.show);
+      return `<div class="table-scroll"><table class="list-table"><thead><tr>${cols.map((c) => `<th class="${c.cls || ''}">${c.label}</th>`).join('')}</tr></thead><tbody>
+        ${list.map((it) => `<tr class="row" data-item="${it.id}">${cols.map((c) => `<td class="${c.cls || ''}">${c.cell(it)}</td>`).join('')}</tr>`).join('')}
+        </tbody></table></div>`;
     }
     if (v === 'summary') {
       return `<div class="summary-list">${list.map((it) => `<div class="summary-item" data-item="${it.id}">
           ${coverHtml(it)}
           <div style="min-width:0">
             <h3>${esc(it.title)}</h3>
-            <div class="muted">${authorLinks(it)}${it.publishDate ? ' · ' + esc(it.publishDate) : ''}</div>
+            <div class="muted">${authorLinks(it)}${it.publishDate ? ' · ' + esc(fmtPub(it.publishDate)) : ''}</div>
             <div style="margin-top:6px"><span class="status status-${it.status}">${statusLabel(it)}</span> <span class="stars">${stars(it.rating)}</span></div>
             ${it.description ? `<p>${esc(it.description)}</p>` : ''}
             ${(it.genres || []).length || it.tags.length ? `<div class="tags">${(it.genres || []).map((t) => `<span class="tag genre">${esc(t)}</span>`).join('')}${it.tags.map((t) => `<span class="tag">#${esc(t)}</span>`).join('')}</div>` : ''}
@@ -465,8 +499,32 @@
     return `<div class="covers">${list.map((it) => coverItemHtml(it)).join('')}</div>`;
   }
 
+  // Columnas de la vista Lista. Fijas: Título, Autor/es, Fecha añadido, Estado, Géneros.
+  // Opcionales (selector «Columnas», se recuerda por grupo), en el orden en que se muestran.
+  const LIST_COLS = [
+    { id: 'cover', label: '', optLabel: 'Portada', opt: true, cell: (it) => (coverUrl(it) ? `<img class="thumb" src="${esc(coverUrl(it))}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<div class="thumb"></div>') },
+    { id: 'title', label: 'Título', cell: (it) => `<b>${esc(it.title)}</b>${activeLoan(it.id) ? ' <span class="status" style="background:#fdf1dc;color:#a8701a">Prestado</span>' : ''}` },
+    { id: 'creators', label: () => T().creator, cell: (it) => authorLinks(it) },
+    { id: 'added', label: 'Fecha añadido', cls: 'nowrap', cell: (it) => fmtDate(it.added) },
+    { id: 'status', label: 'Estado', cell: (it) => `<span class="status status-${it.status}">${statusLabel(it)}</span>` },
+    { id: 'genres', label: 'Géneros', cell: (it) => (it.genres || []).map((g) => `<span class="tag genre">${esc(g)}</span>`).join(' ') },
+    { id: 'kind', label: 'Tipo', opt: true, books: true, cell: (it) => kindTag(it) },
+    { id: 'format', label: 'Formato', opt: true, books: true, cell: (it) => formatTag(it) },
+    { id: 'readStart', label: 'Inicio de lectura', opt: true, books: true, cls: 'nowrap', cell: (it) => (it.readStart ? fmtDate(it.readStart) : '') },
+    { id: 'readEnd', label: 'Fin de lectura', opt: true, books: true, cls: 'nowrap', cell: (it) => (it.readEnd ? fmtDate(it.readEnd) : '') },
+    { id: 'length', label: () => T().length, opt: true, cls: 'num', cell: (it) => esc(it.length) },
+    { id: 'publishDate', label: () => T().published, opt: true, cls: 'nowrap', cell: (it) => esc(fmtPub(it.publishDate)) },
+    { id: 'publisher', label: () => (group() === 'book' ? 'Editorial' : 'Editorial / estudio'), opt: true, cell: (it) => esc(it.publisher) },
+    { id: 'rating', label: 'Valoración', opt: true, cls: 'nowrap', cell: (it) => `<span class="stars">${stars(it.rating)}</span>` },
+  ];
+  function listColumns() {
+    const chosen = (ui().listCols || {})[group()] || [];
+    return LIST_COLS.filter((c) => !c.books || group() === 'book')
+      .map((c) => ({ ...c, label: typeof c.label === 'function' ? c.label() : c.label, show: !c.opt || chosen.includes(c.id) }));
+  }
+
   const coverItemHtml = (it, extra = '') => `<div class="cover-item" data-item="${it.id}">
-      ${coverHtml(it, extra)}
+      ${coverHtml(it, extra + (it.type === 'book' && kindOf(it) !== 'novel' ? `<span class="kind-flag k-${kindOf(it)}">${BOOK_KINDS[kindOf(it)]}</span>` : ''))}
       <div class="cover-title">${esc(it.title)}</div>
       <div class="cover-sub">${authorLinks(it)}</div></div>`;
 
@@ -548,10 +606,10 @@
           <dl>
             ${row(IT.code, esc(it.isbn))}
             ${row('Editorial', esc(it.publisher))}
-            ${row(IT.published, esc(it.publishDate))}
+            ${row(IT.published, esc(fmtPub(it.publishDate)))}
             ${row(IT.length, esc(it.length))}
             ${it.type === 'book' ? `<dt>Serie</dt><dd>${esc(it.group || it.title)}${it.group && it.seriesOrder !== '' ? ` · nº ${esc(it.seriesOrder)}` : ''} ${seriesTag(it)}</dd>` : row('Serie / grupo', esc(it.group))}
-            ${it.type === 'book' ? row('Formato', formatTag(it)) + row('Inicio de lectura', it.readStart && fmtDate(it.readStart)) + row('Fin de lectura', it.readEnd && fmtDate(it.readEnd)) : ''}
+            ${it.type === 'book' ? row('Tipo', kindTag(it)) + row('Formato', formatTag(it)) + row('Inicio de lectura', it.readStart && fmtDate(it.readStart)) + row('Fin de lectura', it.readEnd && fmtDate(it.readEnd)) : ''}
             ${row('Copias', esc(it.copies))}
             ${row('Añadido', fmtDate(it.added))}
             ${row('Géneros', (it.genres || []).map((t) => `<span class="tag genre">${esc(t)}</span>`).join(' '))}
@@ -588,7 +646,7 @@
   }
 
   function openEditor(it, { isNew = false, onSave } = {}) {
-    it = it || { id: uid(), collectionId: currentCollectionId(), type: group(), title: '', creators: '', isbn: '', publisher: '', publishDate: '', length: '', description: '', cover: '', tags: [], status: 'notbegun', rating: 0, notes: '', copies: 1, group: '', added: today(), readStart: '', readEnd: '', seriesComplete: false, physical: false, seriesOrder: '', genres: [] };
+    it = it || { id: uid(), collectionId: currentCollectionId(), type: group(), title: '', creators: '', isbn: '', publisher: '', publishDate: '', length: '', description: '', cover: '', tags: [], status: 'notbegun', rating: 0, notes: '', copies: 1, group: '', added: today(), readStart: '', readEnd: '', seriesComplete: false, physical: false, seriesOrder: '', genres: [], bookKind: group() === 'book' ? addKind : '' };
     let rating = it.rating || 0;
     const isBook = it.type === 'book';
     // series ya existentes: sugerencias y valor de «serie completa»
@@ -604,6 +662,7 @@
           <div class="field"><span class="field-lbl">Serie completa</span><label class="switch"><input type="checkbox" name="seriesComplete" ${it.seriesComplete ? 'checked' : ''}><i></i><b>${it.seriesComplete ? 'Sí' : 'No'}</b></label></div>
           <label class="field"><span>Inicio de lectura</span><input class="input" type="date" name="readStart" value="${esc(it.readStart)}"></label>
           <label class="field"><span>Fin de lectura</span><input class="input" type="date" name="readEnd" value="${esc(it.readEnd)}"></label>
+          <label class="field"><span>Tipo de libro</span><select class="input" name="bookKind">${Object.entries(BOOK_KINDS).map(([k, v]) => `<option value="${k}" ${kindOf(it) === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
           <div class="field"><span class="field-lbl">Libro físico</span><label class="switch"><input type="checkbox" name="physical" ${it.physical ? 'checked' : ''}><i></i><b>${it.physical ? 'Sí' : 'No'}</b></label>
             <small class="muted" style="display:block;margin-top:4px">No = digital. Solo se prestan los físicos.</small></div>
           <div class="field"><span class="field-lbl">Abandonado</span><label class="switch"><input type="checkbox" name="abandoned" ${it.status === 'abandoned' ? 'checked' : ''}><i></i><b>${it.status === 'abandoned' ? 'Sí' : 'No'}</b></label></div>
@@ -766,6 +825,7 @@
   let addTab = 'search';
   let recentlyAdded = [];
   let addPhysical = false; // interruptor «Libro físico» de Añadir ítems (digital por defecto)
+  let addKind = 'novel';   // tipo de libro de lo que se añade (novela por defecto)
 
   function renderAdd(root) {
     const cid = currentCollectionId();
@@ -779,6 +839,7 @@
           <div class="add-format">
             <label class="switch"><input type="checkbox" id="addPhysical" ${addPhysical ? 'checked' : ''}><i></i><b>📕 Libro físico</b></label>
             <span class="muted" id="addPhysicalHint">${addPhysical ? 'Los libros que añadas se marcarán como <b>físicos</b>.' : 'Desactivado: los libros que añadas serán <b>digitales</b>.'}</span>
+            <span class="add-kind"><b>Tipo:</b> <select id="addKind">${Object.entries(BOOK_KINDS).map(([k, v]) => `<option value="${k}" ${addKind === k ? 'selected' : ''}>${v}</option>`).join('')}</select></span>
           </div>
           <p class="muted" style="margin-top:0">Los libros nuevos van a <b>🔖 Quiero leer</b>. Al poner las fechas de lectura pasan a Leyendo o Leído.</p>` : `<div style="max-width:320px">
           <label class="field"><span>Colección destino</span><select class="input" id="addColl">${groupCollections().map((c) => `<option value="${c.id}" ${c.id === cid ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
@@ -793,6 +854,7 @@
       addPhysical = phys.checked;
       $('#addPhysicalHint', root).innerHTML = addPhysical ? 'Los libros que añadas se marcarán como <b>físicos</b>.' : 'Desactivado: los libros que añadas serán <b>digitales</b>.';
     };
+    if ($('#addKind', root)) $('#addKind', root).onchange = (e) => { addKind = e.target.value; };
     const pane = $('#addPane', root);
     if (addTab === 'search') addSearchPane(pane);
     if (addTab === 'manual') addManualPane(pane);
@@ -810,7 +872,7 @@
   }
 
   async function addItem(data) {
-    const it = await api('POST', '/items', { collectionId: $('#addColl').value, type: group(), physical: group() === 'book' && addPhysical, ...data });
+    const it = await api('POST', '/items', { collectionId: $('#addColl').value, type: group(), physical: group() === 'book' && addPhysical, ...(group() === 'book' ? { bookKind: addKind } : {}), ...data });
     state.items.unshift(it);
     recentlyAdded.unshift(it);
     renderRecent();
@@ -912,7 +974,7 @@
   }
 
   function blankFromAdd() {
-    return { id: uid(), collectionId: $('#addColl').value, type: group(), title: '', creators: '', isbn: '', publisher: '', publishDate: '', length: '', description: '', cover: '', tags: [], status: 'notbegun', rating: 0, notes: '', copies: 1, group: '', added: today(), readStart: '', readEnd: '', seriesComplete: false, physical: group() === 'book' && addPhysical, seriesOrder: '', genres: [] };
+    return { id: uid(), collectionId: $('#addColl').value, type: group(), title: '', creators: '', isbn: '', publisher: '', publishDate: '', length: '', description: '', cover: '', tags: [], status: 'notbegun', rating: 0, notes: '', copies: 1, group: '', added: today(), readStart: '', readEnd: '', seriesComplete: false, physical: group() === 'book' && addPhysical, seriesOrder: '', genres: [], bookKind: group() === 'book' ? addKind : '' };
   }
 
   function addManualPane(pane) {
@@ -925,7 +987,8 @@
     pane.innerHTML = `
       <p class="muted" style="margin-top:0">Admite la <b>exportación CSV de Libib</b> tal cual: cada fila va a su grupo según <code>item_type</code> y se omiten las que ya tienes (mismo ISBN).
       También vale cualquier CSV en UTF-8 con cabecera. Columnas reconocidas:
-      <code>title, creators, ean_isbn13, upc_isbn10, publisher, publish_date, length_of, description, tags, ${group() === 'book' ? 'abandoned, read_start, read_end, series_order, series_complete, physical' : 'status'}, rating, notes, copies, group</code>.
+      <code>title, creators, ean_isbn13, upc_isbn10, publisher, publish_date, length_of, description, tags, ${group() === 'book' ? 'abandoned, read_start, read_end, series_order, series_complete, physical, book_kind' : 'status'}, genres, rating, notes, copies, group</code>.
+      ${group() === 'book' ? '<code>book_kind</code>: novela, novela ligera, manga o cómic (vacío = el tipo elegido arriba).' : ''}
       ${group() === 'book' ? 'Fechas en formato AAAA-MM-DD. El estado sale de las fechas de lectura.' : ''}
       Las filas sin <code>item_type</code> se importan como ${T().plural.toLowerCase()}.</p>
       <div class="add-row"><input class="input" type="file" id="csvFile" accept=".csv,text/csv"><button class="btn secondary" id="csvTpl">Descargar plantilla</button></div>
@@ -940,6 +1003,7 @@
       csvImport(file, $('#csvPreview'), {
         defaultType: group(),
         defaultPhysical: () => addPhysical,
+        defaultKind: () => addKind,
         collectionFor: (t) => (t === group() ? $('#addColl').value : currentCollectionId(t)),
         onDone: () => renderSideNav(group(), 'anadir'),
       });
@@ -948,7 +1012,7 @@
 
   // Importación CSV (Libib, la exportación de esta app o un CSV propio): vista previa y alta.
   // Cada fila va a su grupo según item_type; sin esa columna, a defaultType.
-  async function csvImport(file, previewEl, { defaultType, collectionFor, onDone, defaultPhysical = () => false }) {
+  async function csvImport(file, previewEl, { defaultType, collectionFor, onDone, defaultPhysical = () => false, defaultKind = () => 'novel' }) {
     const all = csvToItems(parseCsv(await file.text()), defaultType);
     // duplicado = mismo ISBN; sin ISBN, mismo título y autor
     const keyOf = (t, x) => t + ':' + (cleanIsbn(x.isbn) || norm(x.title).trim() + '|' + norm(x.creators).trim());
@@ -959,7 +1023,7 @@
       const t = it.type || defaultType;
       if (known.has(keyOf(t, it))) { dup++; continue; }
       known.add(keyOf(t, it));
-      (plan[t] = plan[t] || []).push({ ...it, type: t, physical: it.physical ?? (t === 'book' && defaultPhysical()) });
+      (plan[t] = plan[t] || []).push({ ...it, type: t, physical: it.physical ?? (t === 'book' && defaultPhysical()), bookKind: t === 'book' ? (it.bookKind || defaultKind()) : '' });
     }
     const total = Object.values(plan).reduce((n, l) => n + l.length, 0);
     const byState = (l) => Object.entries(BOOK_STATES).map(([k, st]) => [st.label, l.filter((x) => x.bookState === k).length]).filter(([, n]) => n);
@@ -969,8 +1033,8 @@
            ${dup ? `<li class="muted">${dup} omitidos: ya están en la biblioteca (mismo ISBN, o mismo título y autor)</li>` : ''}
            ${unknown ? `<li class="muted">${unknown} omitidos: tipo no admitido (películas, música…)</li>` : ''}</ul>
          <p class="muted" style="margin-bottom:6px">Vista previa:</p>
-         <table class="list-table"><thead><tr><th>Título</th><th>Creador</th><th class="hide-sm">Serie</th><th class="hide-sm">Páginas</th><th class="hide-sm">Formato</th><th>Estado</th></tr></thead><tbody>
-         ${Object.values(plan).flat().slice(0, 5).map((it) => `<tr><td>${esc(it.title)}</td><td>${esc(it.creators)}</td><td class="hide-sm">${esc(it.group)}</td><td class="hide-sm">${esc(it.length)}</td><td class="hide-sm">${it.type === 'book' ? formatTag(it) : ''}</td><td>${esc(statusNames(it.type)[it.type === 'book' ? it.bookState : it.status])}</td></tr>`).join('')}</tbody></table>
+         <table class="list-table"><thead><tr><th>Título</th><th>Creador</th><th class="hide-sm">Serie</th><th class="hide-sm">Páginas</th><th class="hide-sm">Tipo</th><th class="hide-sm">Formato</th><th>Estado</th></tr></thead><tbody>
+         ${Object.values(plan).flat().slice(0, 5).map((it) => `<tr><td>${esc(it.title)}</td><td>${esc(it.creators)}</td><td class="hide-sm">${esc(it.group)}</td><td class="hide-sm">${esc(it.length)}</td><td class="hide-sm">${it.type === 'book' ? kindTag(it) : ''}</td><td class="hide-sm">${it.type === 'book' ? formatTag(it) : ''}</td><td>${esc(statusNames(it.type)[it.type === 'book' ? it.bookState : it.status])}</td></tr>`).join('')}</tbody></table>
          <div class="detail-actions"><button class="btn" data-csv-go>Importar ${total} ítem${total === 1 ? '' : 's'}</button><button class="btn secondary" data-csv-cancel>Cancelar</button></div>`
       : `<p class="overdue">No hay nada que importar de <b>${esc(file.name)}</b>${dup ? `: los ${dup} ítems ya están en la biblioteca` : ''}.</p>`;
     const cancel = previewEl.querySelector('[data-csv-cancel]');
@@ -989,7 +1053,7 @@
   // ---------------------------------------------------------------- Metadatos (cascada en el servidor)
   // Open Library → Google Books → Hardcover → Calibre-Web: solo los configurados y solo si falta algo.
   let metaSources = null;
-  const META_FIELDS = { cover: 'Portada', title: 'Título', creators: 'Autor/es', publisher: 'Editorial', publishDate: 'Publicación', length: 'Páginas', description: 'Descripción', genres: 'Géneros', group: 'Serie' };
+  const META_FIELDS = { cover: 'Portada', title: 'Título', creators: 'Autor/es', publisher: 'Editorial', publishDate: 'Publicación', length: 'Páginas', description: 'Descripción', genres: 'Géneros', group: 'Serie', bookKind: 'Tipo de libro' };
   const metaSourceNames = () => (metaSources || [{ name: 'Open Library', configured: true }]).filter((s) => s.configured).map((s) => s.name).join(', ');
   async function loadMetaSources() { try { metaSources = await api('GET', '/metadata/sources'); } catch (e) { /* se reintenta luego */ } }
   const metaLookup = (q) => api('POST', '/metadata/lookup', q);
@@ -1012,7 +1076,8 @@
     const it = item(id);
     openModal(`<h2>Completar metadatos</h2><p class="muted">Buscando «${esc(it.title)}» en ${esc(metaSourceNames())}…</p>`);
     const localCover = String(it.cover || '').startsWith('/covers/');
-    const has = (k) => (k === 'cover' ? localCover : Array.isArray(it[k]) ? it[k].length : !!it[k]);
+    // el tipo «novela» es el valor por defecto: se ofrece cambiarlo, desmarcado
+    const has = (k) => (k === 'bookKind' ? true : k === 'cover' ? localCover : Array.isArray(it[k]) ? it[k].length : !!it[k]);
     let res;
     try {
       res = await metaLookup({ isbn: it.isbn, title: it.title, author: (it.creators || '').split(',')[0], have: Object.keys(META_FIELDS).filter(has) });
@@ -1021,8 +1086,9 @@
     const show = (k, v) => (k === 'cover' ? `<img class="meta-cover" src="${esc(v)}" alt="" onerror="this.replaceWith('—')">`
       : k === 'genres' ? v.map((g) => `<span class="tag genre">${esc(g)}</span>`).join(' ')
       : k === 'description' ? `<span class="meta-desc">${esc(v)}</span>`
+      : k === 'bookKind' ? kindTag({ bookKind: v })
       : k === 'group' ? esc(v) + (d.seriesOrder ? ` · nº ${esc(d.seriesOrder)}` : '') : esc(v));
-    const current = (k) => (k === 'cover' ? (it.cover ? `<img class="meta-cover" src="${esc(coverUrl(it))}" alt="">${localCover ? '' : '<br><small class="muted">sin guardar</small>'}` : '—')
+    const current = (k) => (k === 'bookKind' ? kindTag(it) : k === 'cover' ? (it.cover ? `<img class="meta-cover" src="${esc(coverUrl(it))}" alt="">${localCover ? '' : '<br><small class="muted">sin guardar</small>'}` : '—')
       : k === 'group' ? (it.group ? esc(it.group) + (it.seriesOrder ? ` · nº ${esc(it.seriesOrder)}` : '') : '—')
       : has(k) ? show(k, it[k]) : '—');
     // solo lo que aporta algo: se ocultan los valores iguales a los actuales («Nova» = «NOVA»)
@@ -1142,6 +1208,8 @@
       description: get(r, 'description', 'descripcion').replace(/\s*(Leer más|Read more)\.?\s*$/i, '').slice(0, 5000),
       tags: get(r, 'tags', 'etiquetas').split(',').map((s) => s.trim()).filter(Boolean),
       genres: get(r, 'genres', 'generos', 'genre', 'genero').split(',').map((s) => s.trim()).filter(Boolean),
+      // tipo de libro: novel/novela, light_novel/novela ligera, manga, comic/cómic (vacío = el de por defecto)
+      bookKind: ({ novel: 'novel', novela: 'novel', light_novel: 'light_novel', lightnovel: 'light_novel', novela_ligera: 'light_novel', light: 'light_novel', manga: 'manga', comic: 'comic', comics: 'comic' })[norm(get(r, 'book_kind', 'bookkind', 'tipo_libro', 'tipo_de_libro')).trim().replace(/[\s-]+/g, '_')] || '',
       status,
       readStart,
       readEnd,
@@ -1159,7 +1227,7 @@
   }
 
   function toCsv(items) {
-    const cols = ['type', 'title', 'creators', 'isbn', 'publisher', 'publishDate', 'length', 'group', 'seriesOrder', 'seriesComplete', 'physical', 'genres', 'tags', 'status', 'readStart', 'readEnd', 'rating', 'copies', 'notes', 'description', 'added', 'collection'];
+    const cols = ['type', 'title', 'creators', 'isbn', 'publisher', 'publishDate', 'length', 'group', 'seriesOrder', 'seriesComplete', 'physical', 'bookKind', 'genres', 'tags', 'status', 'readStart', 'readEnd', 'rating', 'copies', 'notes', 'description', 'added', 'collection'];
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     return [cols.join(','), ...items.map((it) => cols.map((c) => q(c === 'tags' || c === 'genres' ? (it[c] || []).join(', ') : c === 'collection' ? collection(it.collectionId)?.name : it[c])).join(','))].join('\n');
   }
@@ -1312,6 +1380,7 @@
         <div class="stat"><div class="n">${rated.length ? (rated.reduce((s, i) => s + i.rating, 0) / rated.length).toFixed(1) : '—'}</div><div class="l">Valoración media</div></div>
       </div>
       <div class="two-col">
+        ${isBook ? `<div class="card"><h2>Por tipo de libro</h2>${bars(Object.entries(BOOK_KINDS).map(([k, v]) => [v, count((i) => kindOf(i) === k)]))}</div>` : ''}
         ${isBook ? `<div class="card"><h2>Series</h2>${bars(bySeries)}</div>` : `<div class="card"><h2>Por colección</h2>${bars(byCollection)}</div>`}
         <div class="card"><h2>Por estado</h2>${bars(byStatus)}</div>
         <div class="card"><h2>Géneros más frecuentes</h2>${topTags.length ? bars(topTags) : '<p class="muted">Sin géneros: usa «Completar metadatos».</p>'}</div>

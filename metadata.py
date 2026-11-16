@@ -24,6 +24,19 @@ MAX_COVER_BYTES = 8 * 1024 * 1024
 # Campos que puede aportar una fuente (mismos nombres que la API de ítems)
 FIELDS = ("title", "creators", "publisher", "publishDate", "length", "description",
           "cover", "genres", "group", "seriesOrder")
+
+# Tipo de libro deducido de los géneros encontrados («Light Novel» → novela ligera…)
+KIND_HINTS = (("light_novel", ("light novel", "novela ligera", "light novels", "ranobe")),
+              ("manga", ("manga", "manhwa", "manhua")),
+              ("comic", ("comic", "comics", "cómic", "cómics", "graphic novel", "graphic novels", "novela gráfica")))
+
+
+def guess_kind(genres):
+    text = " | ".join(str(g).lower() for g in genres or [])
+    for kind, words in KIND_HINTS:
+        if any(re.search(r"\b" + re.escape(w) + r"\b", text) for w in words):
+            return kind
+    return ""
 # La cascada sigue mientras falte alguno de estos
 WANTED = ("cover", "genres", "description", "length", "publisher", "publishDate")
 
@@ -415,6 +428,10 @@ def lookup(sources, isbn="", title="", author="", have=None):
                 origin[f] = src.name
                 added.append(f)
         entry.update(status="found", fields=added)
+    kind = guess_kind(data.get("genres"))
+    if kind:
+        data["bookKind"] = kind
+        origin["bookKind"] = origin.get("genres", "")
     return {"data": data, "from": origin, "sources": report}
 
 

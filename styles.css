@@ -349,3 +349,28 @@ div.field { margin-bottom: 12px; }
 .src { font-size: 13px; font-weight: 700; padding: 3px 10px; border-radius: 12px; }
 .src.on { background: #e6f5ec; color: #23824f; }
 .src.off { background: #eef2f6; color: var(--muted); }
+
+/* ---------- Tipo de libro ---------- */
+.ktag { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 10px; white-space: nowrap; }
+.k-novel { background: #eef2f6; color: var(--muted); }
+.k-light_novel { background: #fff1e0; color: #b25d00; }
+.k-manga { background: #fde7ec; color: #b4234a; }
+.k-comic { background: #e3f0fb; color: var(--accent-dark); }
+.kind-flag { position: absolute; bottom: 6px; left: 6px; z-index: 2; font-size: 10px; font-weight: 900; padding: 2px 6px; border-radius: 3px; text-transform: uppercase; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+.add-kind { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; margin-left: auto; }
+.add-kind select { border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 8px; background: #fff; }
+
+/* ---------- Lista: columnas configurables ---------- */
+.table-scroll { overflow-x: auto; border-radius: var(--radius); box-shadow: var(--shadow); }
+.table-scroll .list-table { box-shadow: none; }
+.list-table td.nowrap, .list-table th.nowrap { white-space: nowrap; }
+.list-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.list-table .tag.genre { margin: 1px 0; }
+.cols-wrap { position: relative; }
+.cols-menu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 230px;
+  background: #fff; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; font-size: 14px;
+}
+.cols-menu label { display: flex; align-items: center; gap: 8px; cursor: pointer; white-space: nowrap; }
+@media (max-width: 640px) { .cols-menu { right: auto; left: 0; } }

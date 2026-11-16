@@ -39,6 +39,8 @@ MAX_COLLECTIONS = 100
 TYPES = {"book": "Libros", "boardgame": "Juegos de mesa", "videogame": "Videojuegos"}
 DEFAULT_COLLECTIONS = {"book": "Mis libros", "boardgame": "Mis juegos de mesa", "videogame": "Mis videojuegos"}
 STATUSES = {"notbegun", "inprogress", "completed", "abandoned"}
+# Tipo de libro (solo libros): novela convencional, novela ligera, manga o cómic
+BOOK_KINDS = {"novel", "light_novel", "manga", "comic"}
 
 SCHEMA = """
 PRAGMA journal_mode = WAL;
@@ -73,7 +75,8 @@ CREATE TABLE IF NOT EXISTS items (
   physical      INTEGER NOT NULL DEFAULT 0,
   series_order  TEXT NOT NULL DEFAULT '',
   series_key    TEXT NOT NULL DEFAULT '',
-  genres        TEXT NOT NULL DEFAULT '[]'
+  genres        TEXT NOT NULL DEFAULT '[]',
+  book_kind     TEXT NOT NULL DEFAULT ''
 );
 -- Series de libros: «completa» es un dato de la serie, no de cada libro.
 -- key = nombre normalizado (sin mayúsculas, tildes ni espacios repetidos).
@@ -117,6 +120,7 @@ ITEM_COLS = {
     "seriesOrder": "series_order",
     "seriesKey": "series_key",  # calculado a partir de la serie (group)
     "genres": "genres",         # lista JSON, como las etiquetas
+    "bookKind": "book_kind",    # libros: novel | light_novel | manga | comic
 }
 # Lectura de ítems: «serie completa» sale de la tabla de series
 ITEM_SELECT = ("SELECT i.*, COALESCE(s.complete, 0) AS series_live FROM items i "
@@ -155,6 +159,10 @@ class Database:
             self._migrate_reading_dates()
         if item_cols and "series_order" not in item_cols:
             self.conn.execute("ALTER TABLE items ADD COLUMN series_order TEXT NOT NULL DEFAULT ''")
+        if item_cols and "book_kind" not in item_cols:
+            self.conn.execute("ALTER TABLE items ADD COLUMN book_kind TEXT NOT NULL DEFAULT ''")
+            self.conn.execute("UPDATE items SET book_kind = 'novel' WHERE type = 'book'")
+            print("Migración: añadido el tipo de libro (todos los libros pasan a «novela»)", flush=True)
         if item_cols and "genres" not in item_cols:
             self.conn.execute("ALTER TABLE items ADD COLUMN genres TEXT NOT NULL DEFAULT '[]'")
         if item_cols and "series_key" not in item_cols:
@@ -328,6 +336,7 @@ class Database:
             raise ApiError(HTTPStatus.BAD_REQUEST, "Valoración o copias no válidas")
         text = lambda k, n=500: str(it.get(k) or "").strip()[:n]
         status, read_start, read_end, series_complete, physical, series_order = it["status"], "", "", 0, 0, ""
+        book_kind = ""
         if it["type"] == "book":
             # Libros: solo se guarda «abandonado»; el resto sale de las fechas de lectura.
             read_start, read_end = opt_date(it.get("readStart")), opt_date(it.get("readEnd"))
@@ -337,6 +346,9 @@ class Database:
                 status = "completed" if read_end else "inprogress" if read_start else "notbegun"
             series_complete = 1 if truthy(it.get("seriesComplete")) else 0
             physical = 1 if truthy(it.get("physical")) else 0
+            book_kind = it.get("bookKind") or "novel"
+            if book_kind not in BOOK_KINDS:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Tipo de libro no válido")
             # sin serie no tiene sentido una posición en ella
             series_order = clean_series_order(it.get("seriesOrder")) if text("group") else ""
         return {
@@ -348,7 +360,7 @@ class Database:
             "status": status, "rating": rating, "notes": text("notes", 5000), "copies": copies,
             "group": text("group"), "added": text("added", 40) or date.today().isoformat(),
             "readStart": read_start, "readEnd": read_end, "seriesComplete": series_complete,
-            "physical": physical, "seriesOrder": series_order,
+            "physical": physical, "seriesOrder": series_order, "bookKind": book_kind,
             "seriesKey": series_key(text("group")) if it["type"] == "book" else "",
             "genres": json.dumps(metadata._uniq([str(g)[:60] for g in genres], limit=15), ensure_ascii=False),
         }
