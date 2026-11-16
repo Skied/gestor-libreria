@@ -23,7 +23,8 @@ MAX_COVER_BYTES = 8 * 1024 * 1024
 
 # Campos que puede aportar una fuente (mismos nombres que la API de ítems)
 FIELDS = ("title", "creators", "publisher", "publishDate", "length", "description",
-          "cover", "genres", "group", "seriesOrder")
+          "cover", "genres", "group", "seriesOrder", "hcSeriesId", "seriesDone")
+# hcSeriesId: id de la serie en Hardcover · seriesDone: Hardcover la da por completada
 
 # Tipo de libro deducido de los géneros encontrados («Light Novel» → novela ligera…)
 KIND_HINTS = (("light_novel", ("light novel", "novela ligera", "light novels", "ranobe")),
@@ -39,6 +40,7 @@ def guess_kind(genres):
     return ""
 # La cascada sigue mientras falte alguno de estos
 WANTED = ("cover", "genres", "description", "length", "publisher", "publishDate")
+WEAK_GENRES = {"google"}  # fuentes cuyos géneros solo valen si no hay otros
 
 
 class SourceError(Exception):
@@ -91,6 +93,19 @@ def _pages(n):
         return str(n) if n > 0 else ""
     except (TypeError, ValueError):
         return ""
+
+
+GENRE_FIX = {"litrpg": "LitRPG", "gamelit": "GameLit", "ya": "YA", "lgbtq": "LGBTQ", "lgbtq+": "LGBTQ+", "sci-fi": "Sci-Fi"}
+
+
+def _genre(g):
+    g = str(g or "")
+    g = re.sub(r"\s*\([^)]*\)", "", g)            # «LitRPG (Literary Role-Playing Game)» → «LitRPG»
+    g = re.sub(r"[\[\]\"']", "", g)              # restos como «["Adventure"]»
+    g = re.sub(r"\s+", " ", g).strip()
+    if g.lower() in GENRE_FIX:
+        return GENRE_FIX[g.lower()]
+    return g[:1].upper() + g[1:] if g == g.lower() else g
 
 
 def _uniq(items, limit=8):
@@ -181,7 +196,7 @@ class GoogleBooks:
         # «Fiction / Fantasy / Epic» → Fantasy, Epic
         genres = []
         for c in v.get("categories", []):
-            genres += [p for p in (x.strip() for x in c.split("/")) if p and p.lower() not in ("fiction", "general", "ficción")]
+            genres += [_genre(p) for p in (x.strip() for x in c.split("/")) if p and p.lower() not in ("fiction", "general", "ficción")]
         return {
             "title": v.get("title", "") + (": " + v["subtitle"] if v.get("subtitle") else ""),
             "creators": ", ".join(v.get("authors", [])),
@@ -199,11 +214,12 @@ class Hardcover:
     id, name = "hardcover", "Hardcover"
     URL = "https://api.hardcover.app/v1/graphql"
     BOOK_FIELDS = """
-        id title description pages release_date
+        id title description pages release_date canonical_id
         image { url }
         cached_tags
         contributions { author { name } }
-        book_series { position series { name } }
+        featured_book_series { position series { id name is_completed } }
+        book_series { position series { id name is_completed } }
     """
 
     def __init__(self, token):
@@ -238,8 +254,8 @@ class Hardcover:
                 tags = json.loads(tags)
             except ValueError:
                 tags = {}
-        genres = [t.get("tag") if isinstance(t, dict) else t for t in (tags.get("Genre") or [])]
-        series = (b.get("book_series") or [{}])[0] if b.get("book_series") else {}
+        genres = [_genre(t.get("tag") if isinstance(t, dict) else t) for t in (tags.get("Genre") or [])]
+        series = b.get("featured_book_series") or ((b.get("book_series") or [{}])[0] if b.get("book_series") else {})
         pos = series.get("position")
         img = (edition.get("image") or {}).get("url") or (b.get("image") or {}).get("url") or ""
         return {
@@ -250,10 +266,29 @@ class Hardcover:
             "length": _pages(edition.get("pages") or b.get("pages")),
             "description": _clean_text(b.get("description")),
             "cover": img,
-            "genres": _uniq(genres),
+            "genres": _uniq(genres, limit=6),
             "group": ((series.get("series") or {}).get("name") or "") if series else "",
             "seriesOrder": (str(int(pos)) if float(pos) == int(pos) else str(pos)) if isinstance(pos, (int, float)) else "",
+            "hcSeriesId": int((series.get("series") or {}).get("id") or 0) if series else 0,
+            "seriesDone": bool((series.get("series") or {}).get("is_completed")) if series else False,
         }
+
+    def _with_canonical(self, out, b):
+        """Las traducciones suelen no tener géneros: se usan los de la obra original."""
+        if out and not out.get("genres") and b.get("canonical_id"):
+            try:
+                d = self._gql(f"""query($id: Int!) {{ books(where: {{id: {{_eq: $id}}}}, limit: 1) {{ {self.BOOK_FIELDS} }} }}""",
+                              {"id": int(b["canonical_id"])})
+                orig = (d.get("books") or [None])[0]
+                if orig:
+                    o = self._book(orig)
+                    out["genres"] = o["genres"]
+                    if not out.get("group"):
+                        for k in ("group", "seriesOrder", "hcSeriesId", "seriesDone"):
+                            out[k] = o[k]
+            except SourceError:
+                pass
+        return out
 
     def lookup(self, isbn, title, author):
         if isbn:
@@ -265,21 +300,32 @@ class Hardcover:
                 }} }}""", {"isbn": isbn})
             ed = (d.get("editions") or [None])[0]
             if ed and ed.get("book"):
-                return self._book(ed["book"], ed)
+                return self._with_canonical(self._book(ed["book"], ed), ed["book"])
         if not title:
             return None
-        d = self._gql("""query($q: String!) { search(query: $q, query_type: "Book", per_page: 1) { results } }""",
+        d = self._gql("""query($q: String!) { search(query: $q, query_type: "Book", per_page: 10) { results } }""",
                       {"q": f"{title} {author}".strip()})
         results = (d.get("search") or {}).get("results") or {}
         if isinstance(results, str):
             results = json.loads(results)
-        hit = ((results.get("hits") or [{}])[0]).get("document") if results.get("hits") else None
-        if not hit or not hit.get("id"):
+        # entre los resultados (resúmenes, packs, traducciones…) se elige el que coincide
+        # en título (y autor, si se sabe) y tiene más lectores
+        author_words = _words(author)
+        cands = []
+        for h in results.get("hits") or []:
+            doc = h.get("document") or {}
+            if not doc.get("id") or not title_matches(title, doc.get("title")):
+                continue
+            if author_words and not any(author_words & _words(a) for a in doc.get("author_names") or []):
+                continue
+            cands.append(doc)
+        hit = max(cands, key=lambda doc: doc.get("users_count") or 0) if cands else None
+        if not hit:
             return None
         d = self._gql(f"""query($id: Int!) {{ books(where: {{id: {{_eq: $id}}}}, limit: 1) {{ {self.BOOK_FIELDS} }} }}""",
                       {"id": int(hit["id"])})
         b = (d.get("books") or [None])[0]
-        return self._book(b) if b else None
+        return self._with_canonical(self._book(b), b) if b else None
 
 
 class CalibreWeb:
@@ -355,7 +401,7 @@ class CalibreWeb:
             "publishDate": _year(best.get("publishedDate")),
             "description": _clean_text(best.get("description")),
             "cover": best.get("cover", "") if str(best.get("cover", "")).startswith("http") else "",
-            "genres": _uniq(best.get("tags") or []),
+            "genres": _uniq([_genre(t) for t in best.get("tags") or []]),
             "group": best.get("series") or "",
             "seriesOrder": order if best.get("series") else "",
         }
@@ -378,15 +424,25 @@ def _words(s):
     return {w for w in re.findall(r"[a-z0-9]+", s) if w not in stop}
 
 
-def title_matches(wanted, found):
+def title_matches(wanted, found, loose=False):
     """Búsquedas sin ISBN: el título encontrado debe contener casi todas las
     palabras del buscado («El hobbit» ≠ «Hobbit. La desolación de Smaug»)."""
+    wanted = str(wanted or "")
+    if " / " in wanted:  # «La Mascarada del Carnicero / The Butcher's Masquerade»
+        return any(title_matches(w, found, loose) for w in [wanted.replace(" / ", " ")] + wanted.split(" / "))
     a = _words(wanted)
     if not a:
         return False
-    for cand in (str(found or ""), re.split(r"[:(]", str(found or ""))[0]):  # con y sin subtítulo
+    found = str(found or "")
+    # con y sin subtítulo, y cada parte de «Título / Title» (ediciones bilingües)
+    cands = [found, re.split(r"[:(]", found)[0]] + [re.split(r"[:(]", x)[0] for x in found.split(" / ")]
+    for cand in cands:
         b = _words(cand)
-        if b and len(a & b) / len(a | b) >= 0.6:
+        if not b:
+            continue
+        if len(a & b) / len(a | b) >= 0.6:
+            return True
+        if loose and len(a & b) / len(a) >= 0.5:  # con ISBN: basta con la mitad de las palabras
             return True
     return False
 
@@ -397,6 +453,7 @@ def lookup(sources, isbn="", title="", author="", have=None):
     isbn = re.sub(r"[^0-9Xx]", "", str(isbn or "")).upper()
     have = set(have or ())
     data, origin, report = {}, {}, []
+    weak_genres = None
     for src in sources:
         entry = {"id": src.id, "name": src.name}
         report.append(entry)
@@ -404,6 +461,8 @@ def lookup(sources, isbn="", title="", author="", have=None):
             entry["status"] = "not_configured"
             continue
         missing = [f for f in WANTED if f not in have and not data.get(f)]
+        if missing == ["genres"] and weak_genres and src.id in WEAK_GENRES:
+            missing = []
         if not missing:
             entry["status"] = "skipped"
             continue
@@ -415,11 +474,19 @@ def lookup(sources, isbn="", title="", author="", have=None):
         except Exception as e:  # noqa: BLE001 — una fuente rota no debe parar la cascada
             entry.update(status="error", error=f"fallo inesperado: {e!r}"[:200])
             continue
-        if res and not isbn and not title_matches(title, res.get("title")):
-            res = None  # sin ISBN solo se acepta si el título coincide
+        if res and title and not title_matches(title, res.get("title"), loose=bool(isbn)):
+            # sin ISBN el título debe coincidir; con ISBN también (hay ISBN mal registrados
+            # que en cada base de datos apuntan a un libro distinto), aunque con más margen
+            entry.update(status="not_found", note=f"descartado: «{str(res.get('title'))[:60]}» no es este libro")
+            continue
         if not res:
             entry["status"] = "not_found"
             continue
+        if src.id in WEAK_GENRES and res.get("genres"):
+            # las categorías de Google son poco fiables («Psychology» para una novela):
+            # solo se usan si ninguna otra fuente da géneros
+            weak_genres = weak_genres or (res["genres"], src.name)
+            res = {k: v for k, v in res.items() if k != "genres"}
         added = []
         for f in FIELDS:
             v = res.get(f)
@@ -428,6 +495,8 @@ def lookup(sources, isbn="", title="", author="", have=None):
                 origin[f] = src.name
                 added.append(f)
         entry.update(status="found", fields=added)
+    if not data.get("genres") and weak_genres:
+        data["genres"], origin["genres"] = weak_genres
     kind = guess_kind(data.get("genres"))
     if kind:
         data["bookKind"] = kind
@@ -455,6 +524,33 @@ def store_cover(url, covers_dir):
         raise SourceError("la imagen es demasiado grande (máx. 8 MB)")
     if len(body) < 1000:  # Open Library devuelve un píxel cuando no hay portada
         raise SourceError("la imagen está vacía")
+    return _save_cover(body, ext, covers_dir)
+
+
+def image_ext(body):
+    """Tipo de imagen por su contenido (no por lo que diga el nombre o el navegador)."""
+    if body[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if body[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if body[:4] == b"RIFF" and body[8:12] == b"WEBP":
+        return "webp"
+    if body[:4] in (b"GIF8",):
+        return "gif"
+    return None
+
+
+def store_cover_bytes(body, covers_dir):
+    """Imagen subida desde el ordenador o hecha con la cámara del móvil."""
+    ext = image_ext(body)
+    if not ext:
+        raise SourceError("formato de imagen no compatible: usa JPG, PNG, WEBP o GIF")
+    if len(body) > MAX_COVER_BYTES:
+        raise SourceError("la imagen es demasiado grande (máx. 8 MB)")
+    return _save_cover(body, ext, covers_dir)
+
+
+def _save_cover(body, ext, covers_dir):
     name = hashlib.sha1(body).hexdigest()[:24] + "." + ext
     Path(covers_dir).mkdir(parents=True, exist_ok=True)
     path = Path(covers_dir) / name

@@ -41,6 +41,8 @@ DEFAULT_COLLECTIONS = {"book": "Mis libros", "boardgame": "Mis juegos de mesa", 
 STATUSES = {"notbegun", "inprogress", "completed", "abandoned"}
 # Tipo de libro (solo libros): novela convencional, novela ligera, manga o cómic
 BOOK_KINDS = {"novel", "light_novel", "manga", "comic"}
+# Deseados (libros que aún no tienes): prioridad
+WISH_PRIORITIES = {"", "high", "medium", "low"}
 
 SCHEMA = """
 PRAGMA journal_mode = WAL;
@@ -76,14 +78,35 @@ CREATE TABLE IF NOT EXISTS items (
   series_order  TEXT NOT NULL DEFAULT '',
   series_key    TEXT NOT NULL DEFAULT '',
   genres        TEXT NOT NULL DEFAULT '[]',
-  book_kind     TEXT NOT NULL DEFAULT ''
+  book_kind     TEXT NOT NULL DEFAULT '',
+  owned         INTEGER NOT NULL DEFAULT 1,
+  wish_priority TEXT NOT NULL DEFAULT '',
+  price         TEXT NOT NULL DEFAULT '',
+  release_date  TEXT NOT NULL DEFAULT ''
 );
 -- Series de libros: «completa» es un dato de la serie, no de cada libro.
 -- key = nombre normalizado (sin mayúsculas, tildes ni espacios repetidos).
 CREATE TABLE IF NOT EXISTS series (
   key      TEXT PRIMARY KEY,
   name     TEXT NOT NULL,
-  complete INTEGER NOT NULL DEFAULT 0
+  complete INTEGER NOT NULL DEFAULT 0,
+  hc_id    INTEGER NOT NULL DEFAULT 0   -- id de la serie en Hardcover (0 = sin buscar, -1 = no está)
+);
+-- Próximos lanzamientos encontrados en Hardcover (se sustituyen en cada búsqueda)
+CREATE TABLE IF NOT EXISTS upcoming (
+  id           TEXT PRIMARY KEY,
+  series_key   TEXT NOT NULL,
+  series_name  TEXT NOT NULL,
+  hc_series    TEXT NOT NULL DEFAULT '',
+  position     TEXT NOT NULL,
+  title        TEXT NOT NULL,
+  creators     TEXT NOT NULL DEFAULT '',
+  release_date TEXT NOT NULL DEFAULT '',
+  cover        TEXT NOT NULL DEFAULT '',
+  description  TEXT NOT NULL DEFAULT '',
+  pages        TEXT NOT NULL DEFAULT '',
+  state        TEXT NOT NULL DEFAULT '',   -- soon: por salir · out: ya publicado
+  found        TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_items_collection ON items(collection_id);
 CREATE INDEX IF NOT EXISTS idx_items_isbn ON items(isbn);
@@ -121,6 +144,8 @@ ITEM_COLS = {
     "seriesKey": "series_key",  # calculado a partir de la serie (group)
     "genres": "genres",         # lista JSON, como las etiquetas
     "bookKind": "book_kind",    # libros: novel | light_novel | manga | comic
+    # Deseados: owned = 0 → libro que quieres comprar (no cuenta en la biblioteca)
+    "owned": "owned", "wishPriority": "wish_priority", "price": "price", "releaseDate": "release_date",
 }
 # Lectura de ítems: «serie completa» sale de la tabla de series
 ITEM_SELECT = ("SELECT i.*, COALESCE(s.complete, 0) AS series_live FROM items i "
@@ -130,6 +155,9 @@ READING_COLS = ("read_start", "read_end", "series_complete")
 LOAN_COLS = {"id": "id", "itemId": "item_id", "patronId": "patron_id", "borrower": "borrower", "out": "out", "due": "due", "returned": "returned"}
 PATRON_COLS = {"id": "id", "name": "name", "email": "email", "phone": "phone"}
 COLLECTION_COLS = {"id": "id", "name": "name", "type": "type", "created": "created"}
+UPCOMING_COLS = {"id": "id", "seriesKey": "series_key", "seriesName": "series_name", "hcSeries": "hc_series",
+                 "position": "position", "title": "title", "creators": "creators", "releaseDate": "release_date",
+                 "cover": "cover", "description": "description", "pages": "pages", "state": "state", "found": "found"}
 
 
 class ApiError(Exception):
@@ -159,6 +187,10 @@ class Database:
             self._migrate_reading_dates()
         if item_cols and "series_order" not in item_cols:
             self.conn.execute("ALTER TABLE items ADD COLUMN series_order TEXT NOT NULL DEFAULT ''")
+        for col, ddl in (("owned", "INTEGER NOT NULL DEFAULT 1"), ("wish_priority", "TEXT NOT NULL DEFAULT ''"),
+                         ("price", "TEXT NOT NULL DEFAULT ''"), ("release_date", "TEXT NOT NULL DEFAULT ''")):
+            if item_cols and col not in item_cols:
+                self.conn.execute(f"ALTER TABLE items ADD COLUMN {col} {ddl}")
         if item_cols and "book_kind" not in item_cols:
             self.conn.execute("ALTER TABLE items ADD COLUMN book_kind TEXT NOT NULL DEFAULT ''")
             self.conn.execute("UPDATE items SET book_kind = 'novel' WHERE type = 'book'")
@@ -167,6 +199,8 @@ class Database:
             self.conn.execute("ALTER TABLE items ADD COLUMN genres TEXT NOT NULL DEFAULT '[]'")
         if item_cols and "series_key" not in item_cols:
             self.conn.execute("ALTER TABLE items ADD COLUMN series_key TEXT NOT NULL DEFAULT ''")
+        if had_series and "hc_id" not in [r["name"] for r in self.conn.execute("PRAGMA table_info(series)")]:
+            self.conn.execute("ALTER TABLE series ADD COLUMN hc_id INTEGER NOT NULL DEFAULT 0")
         if item_cols and not had_series:
             with self.tx() as c:
                 for r in c.execute("SELECT id, grp FROM items WHERE type = 'book'").fetchall():
@@ -275,7 +309,7 @@ class Database:
                 out[k] = json.loads(out[k] or "[]")
         if "series_live" in row.keys():
             out["seriesComplete"] = row["series_live"]
-        for k in ("seriesComplete", "physical"):
+        for k in ("seriesComplete", "physical", "owned"):
             if k in out:
                 out[k] = bool(out[k])
         if out.get("patronId") is None and "patronId" in out:
@@ -288,6 +322,7 @@ class Database:
             "items": [self.row_to(r, ITEM_COLS) for r in self.read(ITEM_SELECT + " ORDER BY i.added DESC, i.rowid DESC")],
             "patrons": [self.row_to(r, PATRON_COLS) for r in self.read("SELECT * FROM patrons ORDER BY name COLLATE NOCASE")],
             "loans": [self.row_to(r, LOAN_COLS) for r in self.read("SELECT * FROM loans ORDER BY rowid")],
+            "upcoming": [self.row_to(r, UPCOMING_COLS) for r in self.read("SELECT * FROM upcoming ORDER BY release_date, series_name, CAST(position AS REAL)")],
         }
 
     def health(self):
@@ -337,6 +372,7 @@ class Database:
         text = lambda k, n=500: str(it.get(k) or "").strip()[:n]
         status, read_start, read_end, series_complete, physical, series_order = it["status"], "", "", 0, 0, ""
         book_kind = ""
+        owned, wish_priority, price, release_date = 1, "", "", ""
         if it["type"] == "book":
             # Libros: solo se guarda «abandonado»; el resto sale de las fechas de lectura.
             read_start, read_end = opt_date(it.get("readStart")), opt_date(it.get("readEnd"))
@@ -349,6 +385,12 @@ class Database:
             book_kind = it.get("bookKind") or "novel"
             if book_kind not in BOOK_KINDS:
                 raise ApiError(HTTPStatus.BAD_REQUEST, "Tipo de libro no válido")
+            owned = 0 if "owned" in it and not truthy(it.get("owned")) else 1
+            wish_priority = str(it.get("wishPriority") or "")
+            if wish_priority not in WISH_PRIORITIES:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Prioridad no válida")
+            price = clean_price(it.get("price"))
+            release_date = opt_date(it.get("releaseDate"))
             # sin serie no tiene sentido una posición en ella
             series_order = clean_series_order(it.get("seriesOrder")) if text("group") else ""
         return {
@@ -361,6 +403,7 @@ class Database:
             "group": text("group"), "added": text("added", 40) or date.today().isoformat(),
             "readStart": read_start, "readEnd": read_end, "seriesComplete": series_complete,
             "physical": physical, "seriesOrder": series_order, "bookKind": book_kind,
+            "owned": owned, "wishPriority": wish_priority, "price": price, "releaseDate": release_date,
             "seriesKey": series_key(text("group")) if it["type"] == "book" else "",
             "genres": json.dumps(metadata._uniq([str(g)[:60] for g in genres], limit=15), ensure_ascii=False),
         }
@@ -410,6 +453,7 @@ class Database:
             [it[c] for c in cols],
         )
         self._sync_series(conn, it, "seriesComplete" in data)
+        self._link_series(conn, it, data)
         return it["id"]
 
     # -------------------------------------------------------------- colecciones
@@ -446,6 +490,57 @@ class Database:
             c.execute("DELETE FROM collections WHERE id = ?", (id_,))
 
     # -------------------------------------------------------------- ítems
+    def localize_series(self, res):
+        """Resultado de la búsqueda de metadatos: si la serie de Hardcover es una de las
+        tuyas (mismo id o mismo nombre), se usa tu nombre y el libro heredará su «completa».
+        Si es una serie nueva, se marca completa solo si Hardcover lo dice."""
+        d, origin = res["data"], res["from"]
+        hc_id, done = int(d.pop("hcSeriesId", 0) or 0), bool(d.pop("seriesDone", False))
+        origin.pop("hcSeriesId", None), origin.pop("seriesDone", None)
+        if not d.get("group"):
+            return res
+        rows = self.read("SELECT key, name FROM series WHERE hc_id = ? LIMIT 1", (hc_id,)) if hc_id else []
+        rows = rows or self.read("SELECT key, name FROM series WHERE key = ? LIMIT 1", (series_key(d["group"]),))
+        if rows:
+            if rows[0]["name"] != d["group"]:
+                origin["group"] = f"{origin.get('group', '')} → tu serie «{rows[0]['name']}»"
+            d["group"] = rows[0]["name"]
+        elif done:
+            d["seriesComplete"] = True
+            origin["seriesComplete"] = origin.get("group", "")
+        if hc_id:
+            d["hcSeriesId"] = hc_id  # al guardar el libro se recuerda la relación
+        return res
+
+    def _link_series(self, conn, it, data):
+        """Recuerda a qué serie de Hardcover corresponde la serie del libro."""
+        hc_id = int(data.get("hcSeriesId") or 0)
+        if hc_id > 0 and it.get("seriesKey"):
+            conn.execute("UPDATE series SET hc_id = ? WHERE key = ? AND hc_id <= 0", (hc_id, it["seriesKey"]))
+
+    def set_series_complete(self, data):
+        keys, complete = data.get("keys") or [], 1 if truthy(data.get("complete")) else 0
+        if not isinstance(keys, list) or not keys:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Se esperaba una lista de series")
+        with self.tx() as c:
+            for k in keys:
+                c.execute("UPDATE series SET complete = ? WHERE key = ?", (complete, str(k)))
+                c.execute("UPDATE items SET series_complete = ? WHERE series_key = ?", (complete, str(k)))
+        return {"updated": len(keys)}
+
+    def upload_cover(self, data):
+        """Portada subida desde el navegador (data URL o base64)."""
+        raw = str(data.get("data") or "")
+        raw = raw.split(",", 1)[1] if raw.startswith("data:") else raw
+        try:
+            body = base64.b64decode(raw, validate=True)
+        except (ValueError, TypeError):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Imagen no válida")
+        try:
+            return {"cover": metadata.store_cover_bytes(body, self.covers_dir)}
+        except metadata.SourceError as e:
+            raise ApiError(HTTPStatus.BAD_REQUEST, str(e)[:1].upper() + str(e)[1:])
+
     def _localize_cover(self, data):
         """Si la portada es una URL externa, se descarga y se guarda en el servidor.
         Si no se puede, se deja la URL tal cual."""
@@ -492,6 +587,7 @@ class Database:
                 [it[k] for k in cols] + [id_],
             )
             self._sync_series(c, {**it, "id": id_}, "seriesComplete" in data)
+            self._link_series(c, it, data)
         return self.get_item(id_)
 
     def delete_item(self, id_):
@@ -528,9 +624,11 @@ class Database:
             raise ApiError(HTTPStatus.BAD_REQUEST, "La devolución no puede ser anterior al préstamo")
         id_ = new_id()
         with self.tx() as c:
-            row = c.execute("SELECT type, physical FROM items WHERE id = ?", (item_id,)).fetchone()
+            row = c.execute("SELECT type, physical, owned FROM items WHERE id = ?", (item_id,)).fetchone()
             if not row:
                 raise ApiError(HTTPStatus.BAD_REQUEST, "El ítem no existe")
+            if row["type"] == "book" and not row["owned"]:
+                raise ApiError(HTTPStatus.CONFLICT, "Es un libro deseado: aún no lo tienes")
             if row["type"] == "book" and not row["physical"]:
                 raise ApiError(HTTPStatus.CONFLICT, "Solo se pueden prestar libros físicos")
             if patron_id and not c.execute("SELECT 1 FROM patrons WHERE id = ?", (patron_id,)).fetchone():
@@ -556,7 +654,7 @@ class Database:
 
     # -------------------------------------------------------------- import / reset
     def _wipe(self, c):
-        for t in ("loans", "items", "patrons", "collections", "series"):
+        for t in ("loans", "items", "patrons", "collections", "series", "upcoming"):
             c.execute(f"DELETE FROM {t}")
 
     def import_all(self, data):
@@ -660,6 +758,20 @@ def series_key(name):
     s = unicodedata.normalize("NFD", str(name or ""))
     s = "".join(ch for ch in s if not unicodedata.combining(ch))
     return " ".join(s.lower().split())
+
+
+def clean_price(v):
+    """Precio en euros: '12,5' → '12.50'. Vacío = sin precio."""
+    s = str(v if v is not None else "").strip().replace("€", "").replace(" ", "").replace(",", ".")
+    if not s:
+        return ""
+    try:
+        n = float(s)
+    except ValueError:
+        raise ApiError(HTTPStatus.BAD_REQUEST, f"Precio no válido: {v!r}")
+    if not 0 <= n < 100000:
+        raise ApiError(HTTPStatus.BAD_REQUEST, f"Precio no válido: {v!r}")
+    return f"{n:.2f}"
 
 
 def truthy(v):
@@ -793,6 +905,275 @@ class MetadataJob:
                 self.st["genres"] += 1 if "genres" in patch else 0
 
 
+# ------------------------------------------------------------------ próximos lanzamientos
+TITLE_NUM_RE = re.compile(r"^\s*(?:(\d{1,3}[.,]\d{1,3})\s+|(\d{1,3}(?:[.,]\d{1,3})?)\s*[-.:)–—]\s*)(?=\S)")
+
+
+def series_position(it):
+    """Número del libro en su serie: el campo «Nº en la serie» o, si no, el del título."""
+    for v in (it.get("seriesOrder"),):
+        try:
+            return float(v) if str(v).strip() != "" else None
+        except ValueError:
+            pass
+    m = TITLE_NUM_RE.match(it.get("title") or "")
+    return float((m.group(1) or m.group(2)).replace(",", ".")) if m else None
+
+
+class UpcomingJob:
+    """Recorre las series no completas, las busca en Hardcover y guarda los libros
+    de la serie que no tienes (ni deseas) y salen después de tu último número."""
+    PAUSE = 1.1  # Hardcover admite unas 60 consultas por minuto
+
+    def __init__(self, db, hardcover):
+        self.db, self.hc = db, hardcover
+        self.lock = threading.Lock()
+        self.cancelled = threading.Event()
+        self.st = {"running": False, "total": 0, "done": 0, "found": 0, "current": "", "errors": [],
+                   "finished": "", "lastRun": ""}
+        rows = db.read("SELECT MAX(found) AS f FROM upcoming")
+        self.st["lastRun"] = rows[0]["f"] or "" if rows else ""
+
+    def status(self):
+        with self.lock:
+            return dict(self.st, errors=list(self.st["errors"]), configured=self.hc.configured())
+
+    def start(self):
+        if not self.hc.configured():
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Configura BIBLIOTECA_HARDCOVER_TOKEN en el .env")
+        with self.lock:
+            if self.st["running"]:
+                raise ApiError(HTTPStatus.CONFLICT, "Ya hay una búsqueda en marcha")
+            groups = self._groups()
+            self.st.update(running=True, total=len(groups), done=0, found=0, current="", errors=[], finished="")
+        self.cancelled.clear()
+        threading.Thread(target=self._run, args=(groups,), daemon=True, name="lanzamientos").start()
+        return self.status()
+
+    def cancel(self):
+        self.cancelled.set()
+        return self.status()
+
+    def _groups(self):
+        """Series (por clave) con al menos un libro tuyo o deseado y no marcadas como completas."""
+        groups = {}
+        for it in self.db.state()["items"]:
+            if it["type"] != "book" or not it["seriesKey"]:
+                continue
+            g = groups.setdefault(it["seriesKey"], {"key": it["seriesKey"], "name": it["group"], "items": [], "complete": False})
+            g["items"].append(it)
+            g["complete"] = g["complete"] or it["seriesComplete"]
+        return [g for g in groups.values() if not g["complete"]]
+
+    def _gql(self, q, v):
+        time.sleep(self.PAUSE)
+        return self.hc._gql(q, v)
+
+    def _note(self, msg):
+        with self.lock:
+            self.st["errors"] = (self.st["errors"] + [msg])[-30:]
+
+    def _phase(self, text, done=None):
+        with self.lock:
+            self.st["current"] = text
+            if done is not None:
+                self.st["done"] = done
+
+    def _resolve_all(self, groups):
+        """Id de cada serie en Hardcover. Primero la caché; luego, en bloque, por los
+        ISBN de tus libros; y para las que queden, por el nombre de la serie."""
+        cache = {r["key"]: r["hc_id"] for r in self.db.read("SELECT key, hc_id FROM series")}
+        ids = {g["key"]: cache.get(g["key"], 0) for g in groups if cache.get(g["key"], 0) > 0}
+        pending = [g for g in groups if g["key"] not in ids]
+        # 1) todos los ISBN de una vez (en bloques de 100)
+        isbn_group = {}
+        for g in pending:
+            for it in g["items"]:
+                if len(it["isbn"]) in (10, 13):
+                    isbn_group[it["isbn"]] = g["key"]
+        votes = {}
+        isbns = list(isbn_group)
+        for i in range(0, len(isbns), 100):
+            if self.cancelled.is_set():
+                return ids
+            self._phase(f"Identificando series por ISBN ({min(i + 100, len(isbns))}/{len(isbns)})")
+            chunk = isbns[i:i + 100]
+            d = self._gql("""query($a: [String!], $b: [String!]) { editions(where: {_or: [{isbn_13: {_in: $a}}, {isbn_10: {_in: $b}}]}) {
+                isbn_13 isbn_10 book { featured_book_series { series { id } } book_series { series { id } } } } }""",
+                          {"a": [x for x in chunk if len(x) == 13], "b": [x for x in chunk if len(x) == 10]})
+            for ed in d.get("editions") or []:
+                key = isbn_group.get(ed.get("isbn_13") or "") or isbn_group.get(ed.get("isbn_10") or "")
+                book = ed.get("book") or {}
+                ser = (book.get("featured_book_series") or {}).get("series") or ((book.get("book_series") or [{}])[0] or {}).get("series")
+                if key and ser and ser.get("id"):
+                    votes.setdefault(key, {}).setdefault(int(ser["id"]), 0)
+                    votes[key][int(ser["id"])] += 1
+        for key, v in votes.items():
+            ids[key] = max(v, key=v.get)
+        # 2) por el nombre de la serie (y su autor) las que no se encontraron por ISBN
+        rest = [g for g in pending if g["key"] not in ids]
+        for n, g in enumerate(rest, 1):
+            if self.cancelled.is_set():
+                return ids
+            self._phase(f"Buscando por nombre ({n}/{len(rest)}): {g['name']}")
+            d = self._gql("""query($q: String!) { search(query: $q, query_type: "Series", per_page: 5) { results } }""", {"q": g["name"]})
+            res = (d.get("search") or {}).get("results") or {}
+            res = json.loads(res) if isinstance(res, str) else res
+            authors = {w for it in g["items"] for w in metadata._words(it["creators"])}
+            for h in res.get("hits") or []:
+                doc = h.get("document") or {}
+                if metadata.title_matches(g["name"], doc.get("name")) and (doc.get("books_count") or 0) > 0 and \
+                        (not authors or authors & metadata._words(doc.get("author_name"))):
+                    ids[g["key"]] = int(doc["id"])
+                    break
+        with self.db.tx() as c:  # caché (-1 = no está en Hardcover; se reintenta en la próxima búsqueda)
+            for g in pending:
+                c.execute("UPDATE series SET hc_id = ? WHERE key = ?", (ids.get(g["key"], -1), g["key"]))
+        return ids
+
+    def _fetch_series(self, hc_ids):
+        """Libros de cada serie (de 10 en 10). Por número, la edición con más lectores
+        (la original; las traducciones aparecen como libros aparte con pocos lectores)."""
+        out = {}
+        hc_ids = sorted(set(hc_ids))
+        for i in range(0, len(hc_ids), 10):
+            if self.cancelled.is_set():
+                break
+            self._phase(f"Descargando series ({min(i + 10, len(hc_ids))}/{len(hc_ids)})")
+            d = self._gql("""query($ids: [Int!]) { series(where: {id: {_in: $ids}}) { id name
+                book_series(where: {compilation: {_eq: false}}, order_by: {position: asc}) { position
+                  book { title release_date users_count pages description image { url } contributions { author { name } } } } } }""",
+                          {"ids": hc_ids[i:i + 10]})
+            for ser in d.get("series") or []:
+                best = {}
+                for bs in ser.get("book_series") or []:
+                    pos, b = bs.get("position"), bs.get("book") or {}
+                    if pos is None or not b.get("title"):
+                        continue
+                    if pos not in best or (b.get("users_count") or 0) > (best[pos].get("users_count") or 0):
+                        best[pos] = b
+                out[int(ser["id"])] = (ser.get("name", ""), best)
+        return out
+
+    def _run(self, groups):
+        today = date.today().isoformat()
+        results = []
+        try:
+            ids = self._resolve_all(groups)
+            series = self._fetch_series(ids.values()) if not self.cancelled.is_set() else {}
+            for n, g in enumerate(groups, 1):
+                with self.lock:
+                    self.st["done"] = n
+                hc_id = ids.get(g["key"])
+                if not hc_id or hc_id not in series:
+                    continue
+                hc_name, best = series[hc_id]
+                have = {p for p in (series_position(it) for it in g["items"]) if p is not None}
+                if not have:  # sin números no se sabe por dónde vas en la serie
+                    continue
+                last = max(have)
+                def valid(b):  # Hardcover tiene alguna fecha errónea («0003-06-20»)
+                    rd = metadata._year(b.get("release_date"))
+                    return rd if len(rd) == 10 and rd >= "1800" else ""
+                dated = [p for p, b in best.items() if valid(b)]
+                last_dated = max(dated) if dated else 0
+                for pos, b in sorted(best.items()):
+                    if pos in have or pos <= last:  # solo lo que va después de tu último libro
+                        continue
+                    if pos != int(pos):  # 1.5, 4.5…: relatos, extras y antologías
+                        continue
+                    rd = valid(b)
+                    raw = str(b.get("release_date") or "")
+                    # por salir: fecha futura, o sin fecha y posterior al último número con fecha (anunciado)
+                    soon = (rd and rd > today) or (not raw and pos > last_dated)
+                    results.append({
+                        "id": new_id(), "series_key": g["key"], "series_name": g["name"], "hc_series": hc_name,
+                        "position": str(int(pos)) if float(pos) == int(pos) else str(pos), "title": b["title"][:300],
+                        "creators": ", ".join(c["author"]["name"] for c in b.get("contributions") or [] if (c.get("author") or {}).get("name")),
+                        "release_date": rd, "state": "soon" if soon else "out",
+                        "cover": (b.get("image") or {}).get("url") or "", "description": metadata._clean_text(b.get("description")),
+                        "pages": metadata._pages(b.get("pages")), "found": today,
+                    })
+                with self.lock:
+                    self.st["found"] = len(results)
+            if not self.cancelled.is_set():
+                missing = [g["name"] for g in groups if g["key"] not in ids]
+                if missing:
+                    self._note(f"{len(missing)} series no están en Hardcover: " + ", ".join(missing[:15]) + ("…" if len(missing) > 15 else ""))
+                cols = list(UPCOMING_COLS.values())
+                with self.db.tx() as c:
+                    c.execute("DELETE FROM upcoming")
+                    for r in results:
+                        c.execute(f"INSERT INTO upcoming ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", [r[k] for k in cols])
+        except metadata.SourceError as e:
+            self._note(f"Hardcover: {e}")
+        finally:
+            with self.lock:
+                ok = not self.cancelled.is_set() and not any(x.startswith("Hardcover:") for x in self.st["errors"])
+                self.st.update(running=False, current="", finished="done" if ok else "cancelled",
+                               lastRun=today if ok else self.st["lastRun"])
+
+
+class SeriesCheckJob(UpcomingJob):
+    """Compara tus series con Hardcover: las que allí figuran como completadas y tú no,
+    y las que tú tienes como completas y allí no lo están."""
+
+    def __init__(self, db, hardcover):
+        super().__init__(db, hardcover)
+        self.st["results"] = []
+
+    def status(self):
+        with self.lock:
+            return dict(self.st, errors=list(self.st["errors"]), results=list(self.st["results"]), configured=self.hc.configured())
+
+    def _groups(self):
+        groups = {}
+        for it in self.db.state()["items"]:
+            if it["type"] == "book" and it["seriesKey"]:
+                g = groups.setdefault(it["seriesKey"], {"key": it["seriesKey"], "name": it["group"], "items": [], "complete": False})
+                g["items"].append(it)
+                g["complete"] = g["complete"] or it["seriesComplete"]
+        return list(groups.values())
+
+    def start(self):
+        with self.lock:
+            self.st["results"] = []
+        return super().start()
+
+    def _run(self, groups):
+        results = []
+        try:
+            ids = self._resolve_all(groups)
+            hc_ids = sorted(set(ids.values()))
+            info = {}
+            for i in range(0, len(hc_ids), 50):
+                if self.cancelled.is_set():
+                    break
+                self._phase(f"Consultando series ({min(i + 50, len(hc_ids))}/{len(hc_ids)})")
+                d = self._gql("""query($ids: [Int!]) { series(where: {id: {_in: $ids}}) { id name is_completed books_count primary_books_count } }""",
+                              {"ids": hc_ids[i:i + 50]})
+                for ser in d.get("series") or []:
+                    info[int(ser["id"])] = ser
+            for g in groups:
+                ser = info.get(ids.get(g["key"], 0))
+                if not ser or ser.get("is_completed") is None:
+                    continue
+                if bool(ser["is_completed"]) != g["complete"]:
+                    results.append({"key": g["key"], "name": g["name"], "hcName": ser.get("name", ""),
+                                    "hcCompleted": bool(ser["is_completed"]), "books": len(g["items"]),
+                                    "hcBooks": ser.get("primary_books_count") or ser.get("books_count") or 0})
+            with self.lock:
+                self.st["results"] = sorted(results, key=lambda r: (not r["hcCompleted"], r["name"].lower()))
+                self.st["found"] = len(results)
+                self.st["done"] = len(groups)
+        except metadata.SourceError as e:
+            self._note(f"Hardcover: {e}")
+        finally:
+            with self.lock:
+                ok = not self.cancelled.is_set() and not any(x.startswith("Hardcover:") for x in self.st["errors"])
+                self.st.update(running=False, current="", finished="done" if ok else "cancelled")
+
+
 # ------------------------------------------------------------------ HTTP
 def build_routes(db):
     R = []
@@ -818,14 +1199,23 @@ def build_routes(db):
     route("POST", "/loans")(lambda body: db.create_loan(body))
     route("PUT", "/loans/(?P<id>[\\w-]+)")(lambda body, id: db.update_loan(id, body))
     route("POST", "/import")(lambda body: db.import_all(body))
+    route("POST", "/covers")(lambda body: db.upload_cover(body))
     sources = metadata.sources_from_env()
     job = MetadataJob(db, sources)
     route("GET", "/metadata/sources")(lambda body: [{"id": s.id, "name": s.name, "configured": s.configured()} for s in sources])
-    route("POST", "/metadata/lookup")(lambda body: metadata.lookup(
-        sources, body.get("isbn", ""), str(body.get("title", ""))[:300], str(body.get("author", ""))[:200], body.get("have") or []))
+    route("POST", "/metadata/lookup")(lambda body: db.localize_series(metadata.lookup(
+        sources, body.get("isbn", ""), str(body.get("title", ""))[:300], str(body.get("author", ""))[:200], body.get("have") or [])))
     route("GET", "/metadata/bulk")(lambda body: job.status())
     route("POST", "/metadata/bulk")(lambda body: job.start())
     route("POST", "/metadata/bulk/cancel")(lambda body: job.cancel())
+    upcoming = UpcomingJob(db, next(s for s in sources if s.id == "hardcover"))
+    route("GET", "/upcoming/scan")(lambda body: upcoming.status())
+    route("POST", "/upcoming/scan")(lambda body: upcoming.start())
+    route("POST", "/upcoming/scan/cancel")(lambda body: upcoming.cancel())
+    check = SeriesCheckJob(db, next(s for s in sources if s.id == "hardcover"))
+    route("GET", "/series/check")(lambda body: check.status())
+    route("POST", "/series/check")(lambda body: check.start())
+    route("POST", "/series/complete")(lambda body: db.set_series_complete(body))
     route("POST", "/reset")(lambda body: db.reset())
     route("POST", "/wipe")(lambda body: db.wipe())
     return R
