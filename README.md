@@ -133,6 +133,30 @@ docker compose up -d --build   # opción A
 # o docker load + docker compose up -d   (opción B)
 ```
 
+## Instalación sin Docker (LXC de Proxmox o cualquier Debian)
+
+La app solo usa Python 3 estándar, así que puede correr como servicio del sistema:
+
+```bash
+apt install python3
+useradd --system --home-dir /var/lib/biblioteca --shell /usr/sbin/nologin biblioteca
+mkdir -p /opt/biblioteca /var/lib/biblioteca && chown biblioteca: /var/lib/biblioteca
+cp server.py metadata.py calibre_opds.py index.html app.js styles.css /opt/biblioteca/
+cp despliegue/biblioteca.service /etc/systemd/system/
+# opcional: claves de metadatos y Calibre-Web (formato de .env.example), solo legible por root
+install -m 600 .env /etc/biblioteca.env
+systemctl daemon-reload && systemctl enable --now biblioteca
+```
+
+Para llevar los datos de una instalación Docker, extrae el volumen (`biblioteca.db` y `covers/`)
+en `/var/lib/biblioteca` y haz `chown -R biblioteca: /var/lib/biblioteca`.
+
+**Actualizar** una instalación en un LXC de Proxmox desde tu ordenador (con acceso SSH a Proxmox):
+
+```bash
+despliegue/actualizar-lxc.sh root@IP-DE-PROXMOX ID-DEL-LXC
+```
+
 ## Ejecutar sin Docker (desarrollo)
 
 ```bash

@@ -1,0 +1,23 @@
+# Servicio systemd para ejecutar la biblioteca sin Docker (p. ej. en un LXC Debian de Proxmox).
+# Instalar en /etc/systemd/system/biblioteca.service; la app va en /opt/biblioteca
+# y los datos en /var/lib/biblioteca. Claves opcionales en /etc/biblioteca.env (ver .env.example).
+[Unit]
+Description=Gestor de biblioteca
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=biblioteca
+WorkingDirectory=/opt/biblioteca
+EnvironmentFile=-/etc/biblioteca.env
+Environment=BIBLIOTECA_HOST=0.0.0.0 BIBLIOTECA_PORT=8000 BIBLIOTECA_DB=/var/lib/biblioteca/biblioteca.db PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /opt/biblioteca/server.py
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/biblioteca
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
