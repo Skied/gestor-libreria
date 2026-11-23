@@ -6,7 +6,7 @@ set -euo pipefail
 PVE=${1:-root@192.168.68.60}
 CT=${2:-101}
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
-FILES=(server.py metadata.py calibre_opds.py index.html app.js styles.css)
+FILES=(server.py metadata.py calibre_opds.py index.html app.js styles.css favicon.ico apple-touch-icon.png)
 TMP=/root/biblioteca-actualizacion
 ssh "$PVE" "mkdir -p $TMP"
 scp -q "${FILES[@]/#/$DIR/}" "$PVE:$TMP/"

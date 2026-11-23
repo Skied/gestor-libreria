@@ -605,6 +605,89 @@
     }).join('')}</div>`;
   }
 
+  // ------------------------------------------------- escáner de códigos de barras
+  // Usa el BarcodeDetector nativo si lo hay (Chrome en Android); si no (Safari, Firefox),
+  // carga bajo demanda un polyfill con ZXing en WebAssembly. La cámara exige HTTPS.
+  const BARCODE_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e'];
+  const BARCODE_POLYFILL = 'https://cdn.jsdelivr.net/npm/barcode-detector@3.2.2/dist/iife/ponyfill.js';
+  let detectorPromise = null;
+  const loadScript = (src) => new Promise((ok, ko) => {
+    const el = document.createElement('script');
+    el.src = src; el.onload = ok; el.onerror = () => ko(new Error('No se pudo cargar el lector de códigos (¿sin conexión a internet?).'));
+    document.head.append(el);
+  });
+  function getDetector() {
+    if (!detectorPromise) detectorPromise = (async () => {
+      if (window.BarcodeDetector) {
+        try {
+          const supported = await window.BarcodeDetector.getSupportedFormats();
+          const formats = BARCODE_FORMATS.filter((x) => supported.includes(x));
+          if (formats.length) return new window.BarcodeDetector({ formats });
+        } catch { /* sigue con el polyfill */ }
+      }
+      await loadScript(BARCODE_POLYFILL);
+      return new window.BarcodeDetectionAPI.BarcodeDetector({ formats: BARCODE_FORMATS });
+    })().catch((e) => { detectorPromise = null; throw e; });
+    return detectorPromise;
+  }
+
+  /** Abre la cámara y devuelve el primer código EAN/UPC leído, o null si se cancela. */
+  function scanBarcode() {
+    return new Promise((resolve) => {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        alert('La cámara solo está disponible si abres la Biblioteca por HTTPS.');
+        return resolve(null);
+      }
+      const dlg = document.createElement('dialog');
+      dlg.className = 'scan-dlg';
+      dlg.innerHTML = `<div class="scan-view"><video playsinline muted></video><div class="scan-guide"></div></div>
+        <p class="scan-msg muted">Abriendo la cámara…</p>
+        <div class="scan-actions"><button type="button" class="btn secondary">Cancelar</button></div>`;
+      document.body.append(dlg);
+      const video = $('video', dlg), msg = $('.scan-msg', dlg);
+      let stream = null, done = false, timer = 0;
+      const stop = (st) => st?.getTracks().forEach((t) => t.stop());
+      const finish = (code) => {
+        if (done) return;
+        done = true; clearTimeout(timer); stop(stream);
+        dlg.close(); dlg.remove(); resolve(code);
+      };
+      $('button', dlg).onclick = () => finish(null);
+      dlg.addEventListener('cancel', (e) => { e.preventDefault(); finish(null); });
+      dlg.addEventListener('keydown', (e) => e.stopPropagation()); // que Escape no cierre también la ficha
+      dlg.showModal();
+      (async () => {
+        try {
+          const st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+          if (done) return stop(st);
+          stream = st; video.srcObject = st;
+          await video.play();
+          msg.textContent = 'Cargando el lector…';
+          const det = await getDetector();
+          if (done) return;
+          msg.textContent = 'Apunta al código de barras';
+          const tick = async () => {
+            if (done) return;
+            try {
+              if (video.readyState >= 2) {
+                const hit = (await det.detect(video)).find((b) => /^\d{8,14}$/.test(b.rawValue));
+                if (hit) { navigator.vibrate?.(80); return finish(hit.rawValue); }
+              }
+            } catch { /* fotograma ilegible: se reintenta */ }
+            timer = setTimeout(tick, 120);
+          };
+          tick();
+        } catch (e) {
+          if (done) return;
+          msg.textContent = e.name === 'NotAllowedError' ? 'Permiso de cámara denegado. Actívalo en los ajustes del navegador.'
+            : e.name === 'NotFoundError' ? 'No se encontró ninguna cámara.' : (e.message || 'No se pudo abrir la cámara.');
+          msg.classList.add('overdue');
+        }
+      })();
+    });
+  }
+  const scanBtnHtml = (id) => `<button type="button" class="btn secondary scan-btn" id="${id}" title="Escanear con la cámara" aria-label="Escanear código de barras con la cámara">📷</button>`;
+
   // ---------------------------------------------------------------- modal
   function openModal(html) {
     $('#modalBody').innerHTML = html;
@@ -727,7 +810,7 @@
         <label class="field"><span>Título *</span><input class="input" name="title" required value="${esc(it.title)}"></label>
         <div class="grid-2">
           <label class="field"><span>${TYPES[it.type].creator}</span><input class="input" name="creators" value="${esc(it.creators)}"></label>
-          <label class="field"><span>${TYPES[it.type].code}</span><input class="input" name="isbn" value="${esc(it.isbn)}"></label>
+          <label class="field"><span>${TYPES[it.type].code}</span><span class="scan-field"><input class="input" name="isbn" value="${esc(it.isbn)}">${scanBtnHtml('scanIsbn')}</span></label>
           <label class="field"><span>Editorial / estudio</span><input class="input" name="publisher" value="${esc(it.publisher)}"></label>
           <label class="field"><span>${TYPES[it.type].published}</span><input class="input" name="publishDate" value="${esc(it.publishDate)}" placeholder="AAAA o AAAA-MM-DD"></label>
           <label class="field"><span>${TYPES[it.type].length}</span><input class="input" name="length" value="${esc(it.length)}" ${isBook ? 'inputmode="numeric"' : ''}></label>
@@ -754,6 +837,11 @@
         </form>
       </dialog>`);
     const f = $('#editForm');
+    $('#scanIsbn').onclick = async (e) => {
+      e.preventDefault();
+      const code = await scanBarcode();
+      if (code) { f.isbn.value = code; f.isbn.dispatchEvent(new Event('input', { bubbles: true })); }
+    };
     // Valoración y notas en su ventana: se guardan con el resto al pulsar «Guardar»
     const dlg = $('#rateDlg');
     let draft = rating;
@@ -1078,6 +1166,7 @@
         No hay búsqueda automática de ${T().plural.toLowerCase()}.</p>
         <div class="add-row">
           <input class="input" id="isbnIn" placeholder="EAN / UPC — p. ej. 0045496590420" inputmode="numeric" autofocus>
+          ${scanBtnHtml('scanBtn')}
           <button class="btn" id="isbnBtn">Añadir</button>
         </div>`;
       const isbnIn = $('#isbnIn');
@@ -1089,14 +1178,16 @@
         openEditor({ ...blankFromAdd(), isbn: code }, { isNew: true, onSave: (it) => { recentlyAdded.unshift(it); renderRecent(); } });
       };
       $('#isbnBtn').onclick = go;
+      $('#scanBtn').onclick = async () => { const code = await scanBarcode(); if (code) { isbnIn.value = code; go(); } };
       isbnIn.onkeydown = (e) => { if (e.key === 'Enter') go(); };
       return;
     }
     pane.innerHTML = `
       <p class="muted" style="margin-top:0">Escanea o escribe un <b>ISBN / UPC</b> para añadirlo al instante, o busca por <b>palabras clave</b> (título, autor…).
-      Con un lector de códigos de barras, deja el cursor en la caja y escanea.</p>
+      Con el móvil, pulsa 📷 para escanear con la cámara; con un lector de códigos de barras, deja el cursor en la caja y escanea.</p>
       <div class="add-row">
         <input class="input" id="isbnIn" placeholder="ISBN / UPC — p. ej. 9780141036144" inputmode="numeric" autofocus>
+        ${scanBtnHtml('scanBtn')}
         <button class="btn" id="isbnBtn">Añadir por ISBN</button>
       </div>
       <div class="add-row">
@@ -1153,6 +1244,7 @@
       }
     };
     $('#isbnBtn').onclick = doIsbn;
+    $('#scanBtn').onclick = async () => { const code = await scanBarcode(); if (code) { isbnIn.value = code; doIsbn(); } };
     isbnIn.onkeydown = (e) => { if (e.key === 'Enter') doIsbn(); };
     $('#kwBtn').onclick = doKw;
     kwIn.onkeydown = (e) => { if (e.key === 'Enter') doKw(); };

@@ -32,7 +32,8 @@ import calibre_opds
 import metadata
 
 ROOT = Path(__file__).resolve().parent
-STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/styles.css": "styles.css"}
+STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/styles.css": "styles.css",
+                "/favicon.ico": "favicon.ico", "/apple-touch-icon.png": "apple-touch-icon.png"}
 MAX_BODY = 20 * 1024 * 1024
 MAX_COLLECTIONS = 100
 
