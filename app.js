@@ -97,7 +97,33 @@
     m = s.match(/^(\d{4})-(\d{2})$/);
     return m ? `${m[2]}/${m[1]}` : s;
   };
-  const stars = (r) => r ? '★'.repeat(Math.floor(r)) + (r % 1 ? '½' : '') + '<span style="color:#cfd6de">' + '★'.repeat(5 - Math.ceil(r)) + '</span>' : '';
+  const stars = (r) => r ? '★'.repeat(Math.floor(r)) + (r % 1 ? '½' : '') + '<span style="color:var(--star-off)">' + '★'.repeat(5 - Math.ceil(r)) + '</span>' : '';
+
+  // ---------------------------------------------------------------- tema claro / oscuro
+  // «auto» sigue al sistema. index.html aplica el tema antes de pintar (sin destello).
+  const THEMES = { auto: ['🌗', 'Tema automático (según el sistema)'], claro: ['☀️', 'Tema claro'], oscuro: ['🌙', 'Tema oscuro'] };
+  const THEME_KEY = 'biblioteca-tema';
+  const darkMq = matchMedia('(prefers-color-scheme: dark)');
+  let themePref = 'auto';
+  try { if (THEMES[localStorage.getItem(THEME_KEY)]) themePref = localStorage.getItem(THEME_KEY); } catch (e) { /* sin almacenamiento */ }
+  function applyTheme() {
+    const dark = themePref === 'oscuro' || (themePref === 'auto' && darkMq.matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    $('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0e1319' : '#1f2a37');
+    const b = $('#themeBtn');
+    b.textContent = THEMES[themePref][0];
+    b.title = `${THEMES[themePref][1]} · pulsa para cambiar`;
+    b.setAttribute('aria-label', b.title);
+  }
+  $('#themeBtn').onclick = () => {
+    const order = Object.keys(THEMES);
+    themePref = order[(order.indexOf(themePref) + 1) % order.length];
+    try { localStorage.setItem(THEME_KEY, themePref); } catch (e) { /* solo esta sesión */ }
+    applyTheme();
+    toast(THEMES[themePref][1]);
+  };
+  darkMq.addEventListener('change', applyTheme);
+  applyTheme();
 
   function toast(msg) {
     const t = $('#toast');
@@ -531,7 +557,7 @@
   // Opcionales (selector «Columnas», se recuerda por grupo), en el orden en que se muestran.
   const LIST_COLS = [
     { id: 'cover', label: '', optLabel: 'Portada', opt: true, cell: (it) => (coverUrl(it) ? `<img class="thumb" src="${esc(coverUrl(it))}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<div class="thumb"></div>') },
-    { id: 'title', label: 'Título', cell: (it) => `<b>${esc(it.title)}</b>${activeLoan(it.id) ? ' <span class="status" style="background:#fdf1dc;color:#a8701a">Prestado</span>' : ''}` },
+    { id: 'title', label: 'Título', cell: (it) => `<b>${esc(it.title)}</b>${activeLoan(it.id) ? ' <span class="status" style="background:var(--amber-bg);color:var(--amber-fg)">Prestado</span>' : ''}` },
     { id: 'creators', label: () => T().creator, cell: (it) => authorLinks(it) },
     { id: 'added', label: 'Fecha añadido', cls: 'nowrap', cell: (it) => fmtDate(it.added) },
     { id: 'status', label: 'Estado', cell: (it) => `<span class="status status-${it.status}">${statusLabel(it)}</span>` },
@@ -713,7 +739,7 @@
           <h2>${esc(it.title)}</h2>
           <div style="font-size:16px">${authorLinks(it)}</div>
           <div style="margin-top:10px">${isOwned(it) ? `<span class="status status-${it.status}">${statusLabel(it)}</span>` : `<span class="status wish">🪄 Deseado</span> ${priorityTag(it)}`} <span class="stars" style="font-size:18px">${stars(it.rating)}</span></div>
-          ${loan ? `<p style="background:#fdf1dc;padding:10px;border-radius:6px;margin:12px 0 0">📤 Prestado a <b>${esc(borrowerName(loan))}</b> · devolver antes del ${fmtDate(loan.due)}</p>` : ''}
+          ${loan ? `<p style="background:var(--amber-bg);padding:10px;border-radius:6px;margin:12px 0 0">📤 Prestado a <b>${esc(borrowerName(loan))}</b> · devolver antes del ${fmtDate(loan.due)}</p>` : ''}
           <dl>
             ${isOwned(it) ? '' : row('Precio', fmtPrice(it.price)) + row('Fecha de salida', it.releaseDate && fmtDate(it.releaseDate) + (it.releaseDate > today() ? ' <span class="muted">(próximamente)</span>' : ''))}
             ${row(IT.code, esc(it.isbn))}
@@ -732,7 +758,7 @@
           <div class="detail-actions">
             ${isOwned(it) ? '' : '<button class="btn" data-act="own">✅ Ya lo tengo</button>'}
             <button class="btn ${isOwned(it) ? '' : 'secondary'}" data-act="edit">✏️ Editar</button>
-            ${it.type === 'book' ? '<button class="btn secondary" data-act="meta">🔎 Completar metadatos</button>' : ''}
+            ${it.type === 'book' || it.type === 'boardgame' ? '<button class="btn secondary" data-act="meta">🔎 Completar metadatos</button>' : ''}
             ${!isOwned(it) ? '' : loan ? '<button class="btn secondary" data-act="return">📥 Registrar devolución</button>'
               : it.type === 'book' && !it.physical ? '<button class="btn secondary" disabled title="Solo se prestan libros físicos">📤 Prestar</button>'
               : '<button class="btn secondary" data-act="lend">📤 Prestar</button>'}
@@ -1159,7 +1185,91 @@
     return items;
   }
 
+  // ------------------------------------------- juegos de mesa: GameUPC + BoardGameGeek
+  // GameUPC traduce el código de barras a un juego de BGG; BGG da el resto (con token).
+  let bgSources = null;
+  async function loadBgSources() { try { bgSources = await api('GET', '/boardgames/sources'); } catch (e) { /* se reintenta luego */ } }
+  const bgConfigured = (id) => !!bgSources?.find((x) => x.id === id && x.configured);
+  const bgLookup = (q) => api('POST', '/boardgames/lookup', q);
+  const BG_FIELDS = ['title', 'creators', 'publisher', 'publishDate', 'length', 'description', 'cover', 'genres'];
+  const bgPick = (d) => Object.fromEntries(BG_FIELDS.filter((k) => (Array.isArray(d[k]) ? d[k].length : d[k])).map((k) => [k, d[k]]));
+  const candidatesHtml = (cands) => cands.map((c, i) => `<div class="result">
+      ${c.thumb ? `<img class="box" src="${esc(c.thumb)}" alt="" referrerpolicy="no-referrer">` : '<div class="ph box"></div>'}
+      <div class="info"><b>${esc(c.name)}</b><span class="muted">${[c.year ? esc(c.year) : '', c.confidence != null ? `${c.confidence}% de confianza` : '', `<a href="${esc(c.url)}" target="_blank" rel="noopener">BGG ↗</a>`].filter(Boolean).join(' · ')}</span></div>
+      <button class="btn small" type="button" data-cand="${i}">Elegir</button></div>`).join('');
+  // Lista de candidatos + caja para buscar por nombre. onChoose(candidato), onSearch(texto)
+  function candidatePicker(box, res, { intro, upc, search, onChoose, onSearch, extra = '' }) {
+    const canSearch = bgConfigured('bgg') || upc;
+    box.innerHTML = `<p class="muted" style="font-size:13px">${sourcesReport(res.sources)}</p>
+      ${res.candidates.length ? `<p>${intro}</p><div class="results">${candidatesHtml(res.candidates)}</div>` : `<p>No se ha encontrado ${upc ? `el código <b>${esc(upc)}</b>` : 'ningún juego'}.</p>`}
+      ${canSearch ? `<div class="add-row" style="margin-top:14px"><input class="input" id="refineIn" value="${esc(search || '')}" placeholder="¿No está? Escribe el nombre del juego"><button class="btn secondary" type="button" id="refineBtn">Buscar</button></div>`
+        : '<p class="muted" style="font-size:13px">Para buscar por nombre, configura <code>BIBLIOTECA_BGG_TOKEN</code> en el <code>.env</code> del servidor.</p>'}
+      ${extra}`;
+    $$('[data-cand]', box).forEach((b) => (b.onclick = () => { b.disabled = true; onChoose(res.candidates[+b.dataset.cand]); }));
+    const ri = $('#refineIn', box);
+    if (ri) {
+      const go = () => ri.value.trim() && onSearch(ri.value.trim());
+      $('#refineBtn', box).onclick = go;
+      ri.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+    }
+  }
+
+  function addBoardgamePane(pane) {
+    const bgg = bgConfigured('bgg');
+    pane.innerHTML = `
+      <p class="muted" style="margin-top:0">Escanea o escribe el <b>código de barras (EAN / UPC)</b>: se busca en GameUPC${bgg ? ' y BoardGameGeek' : ''} y se abre la ficha con lo encontrado.
+      ${bgg ? 'También puedes buscar por <b>nombre</b>.' : 'Sin token de BoardGameGeek solo se rellenan título, año y portada.'}</p>
+      <div class="add-row">
+        <input class="input" id="isbnIn" placeholder="EAN / UPC — p. ej. 8436017220100" inputmode="numeric" autofocus>
+        ${scanBtnHtml('scanBtn')}
+        <button class="btn" id="isbnBtn">Buscar</button>
+      </div>
+      ${bgg ? `<div class="add-row">
+        <input class="input" id="kwIn" placeholder="Nombre del juego — p. ej. Catan">
+        <button class="btn secondary" id="kwBtn">Buscar</button>
+      </div>` : ''}
+      <div id="results"></div>`;
+    const isbnIn = $('#isbnIn'), kwIn = $('#kwIn'), results = $('#results');
+    const openNew = (data, upc) => openEditor({ ...blankFromAdd(), ...bgPick(data), isbn: upc || '' }, { isNew: true, onSave: (it) => { recentlyAdded.unshift(it); renderRecent(); } });
+    const run = async (q) => {
+      results.innerHTML = '<p class="muted">Buscando…</p>';
+      let res;
+      try { res = await bgLookup(q); } catch (e) { results.innerHTML = `<p class="overdue">${esc(e.message || 'No se pudo consultar el servidor.')}</p>`; return; }
+      if (res.bggId) { results.innerHTML = ''; openNew(res.data, q.upc); return; }
+      candidatePicker(results, res, {
+        intro: q.upc && !q.search ? `GameUPC no está seguro de qué juego es el código <b>${esc(q.upc)}</b>. Elige el tuyo:` : 'Elige el juego:',
+        upc: q.upc, search: q.search,
+        onSearch: (text) => run({ upc: q.upc, search: text }),
+        onChoose: async (c) => {
+          results.innerHTML = `<p class="muted">Cargando «${esc(c.name)}»…</p>`;
+          let data = { title: c.name, publishDate: c.year, cover: c.image };
+          try { const r = await bgLookup({ upc: q.upc, bggId: c.bggId }); if (r.data.title) data = r.data; } catch (e) { /* con lo básico */ }
+          results.innerHTML = '';
+          openNew(data, q.upc);
+        },
+        extra: '<p><a href="#" id="manualBg">No es ninguno: añadirlo a mano</a></p>',
+      });
+      $('#manualBg').onclick = (e) => { e.preventDefault(); results.innerHTML = ''; openNew({}, q.upc); };
+    };
+    const go = () => {
+      const code = cleanIsbn(isbnIn.value);
+      if (!code) return;
+      if (state.items.some((x) => cleanIsbn(x.isbn) === code && x.collectionId === $('#addColl').value) && !confirm(`Ya tienes un ítem con el código ${code} en esta colección. ¿Añadir otra entrada?`)) return;
+      isbnIn.value = '';
+      run({ upc: code });
+    };
+    $('#isbnBtn').onclick = go;
+    isbnIn.onkeydown = (e) => { if (e.key === 'Enter') go(); };
+    $('#scanBtn').onclick = async () => { const code = await scanBarcode(); if (code) { isbnIn.value = code; go(); } };
+    if (kwIn) {
+      const kw = () => kwIn.value.trim() && run({ search: kwIn.value.trim() });
+      $('#kwBtn').onclick = kw;
+      kwIn.onkeydown = (e) => { if (e.key === 'Enter') kw(); };
+    }
+  }
+
   function addSearchPane(pane) {
+    if (group() === 'boardgame') return addBoardgamePane(pane);
     if (group() !== 'book') {
       pane.innerHTML = `
         <p class="muted" style="margin-top:0">Escanea o escribe el <b>código de barras (EAN / UPC)</b>. Se crea el ítem con ese código y se abre la ficha para completar el resto de datos.
@@ -1600,16 +1710,31 @@
   }
 
   // Ficha → «Completar metadatos»: muestra lo encontrado y aplica lo elegido
-  async function openMetadata(id) {
+  async function openMetadata(id, { bggId, search } = {}) {
     const it = item(id);
-    openModal(`<h2>Completar metadatos</h2><p class="muted">Buscando «${esc(it.title)}» en ${esc(metaSourceNames())}…</p>`);
+    const isBg = it.type === 'boardgame';
+    const names = isBg ? (bgSources || []).filter((x) => x.configured).map((x) => x.name).join(', ') || 'GameUPC' : metaSourceNames();
+    openModal(`<h2>Completar metadatos</h2><p class="muted">Buscando «${esc(search || it.title)}» en ${esc(names)}…</p>`);
     const localCover = String(it.cover || '').startsWith('/covers/');
     // el tipo «novela» es el valor por defecto: se ofrece cambiarlo, desmarcado
     const has = (k) => (k === 'bookKind' ? true : k === 'cover' ? localCover : Array.isArray(it[k]) ? it[k].length : !!it[k]);
     let res;
     try {
-      res = await metaLookup({ isbn: it.isbn, title: it.title, author: (it.creators || '').split(',')[0], have: Object.keys(META_FIELDS).filter(has) });
+      res = isBg ? await bgLookup({ upc: cleanIsbn(it.isbn), title: it.title, bggId, search })
+        : await metaLookup({ isbn: it.isbn, title: it.title, author: (it.creators || '').split(',')[0], have: Object.keys(META_FIELDS).filter(has) });
     } catch (e) { $('#modalBody').innerHTML = '<h2>Completar metadatos</h2><p class="overdue">No se pudo consultar el servidor.</p>'; return; }
+    if (isBg && !res.bggId) {
+      // GameUPC no está seguro o no hay código: que elija el usuario
+      $('#modalBody').innerHTML = '<h2>Completar metadatos</h2><div id="bgPick"></div><div class="detail-actions"><button class="btn secondary" type="button" id="metaBack">Volver</button></div>';
+      $('#metaBack').onclick = () => openItem(id);
+      candidatePicker($('#bgPick'), res, {
+        intro: '¿Cuál es este juego?', upc: cleanIsbn(it.isbn), search: search || it.title,
+        onChoose: (c) => openMetadata(id, { bggId: c.bggId }),
+        onSearch: (text) => openMetadata(id, { search: text }),
+      });
+      return;
+    }
+    const label = (k) => (k === 'creators' ? TYPES[it.type].creator : k === 'length' ? TYPES[it.type].length : META_FIELDS[k]);
     const d = res.data;
     const show = (k, v) => (k === 'cover' ? `<img class="meta-cover" src="${esc(v)}" alt="" onerror="this.replaceWith('—')">`
       : k === 'genres' ? v.map((g) => `<span class="tag genre">${esc(g)}</span>`).join(' ')
@@ -1629,12 +1754,12 @@
     $('#modalBody').innerHTML = `<h2>Completar metadatos</h2>
       <p class="muted" style="font-size:13px">${sourcesReport(res.sources)}</p>
       ${rows.length ? `<form id="metaForm"><table class="list-table meta-table"><thead><tr><th></th><th>Campo</th><th>Ahora</th><th>Encontrado</th></tr></thead><tbody>
-        ${rows.map((k) => `<tr><td><input type="checkbox" name="${k}" ${has(k) ? '' : 'checked'}></td><td><b>${META_FIELDS[k]}</b><br><small class="muted">${esc(res.from[k] || '')}</small></td>
+        ${rows.map((k) => `<tr><td><input type="checkbox" name="${k}" ${has(k) ? '' : 'checked'}></td><td><b>${label(k)}</b><br><small class="muted">${esc(res.from[k] || '')}</small></td>
           <td>${current(k)}</td><td>${show(k, d[k])}</td></tr>`).join('')}
         </tbody></table>
         <p class="muted" style="font-size:13px">Marcados: los campos vacíos. Marca los demás si quieres reemplazarlos. La portada se guarda en el servidor.</p>
         <div class="detail-actions"><button class="btn" type="submit">Aplicar</button><button class="btn secondary" type="button" id="metaBack">Volver</button></div></form>`
-        : `<p>No se ha encontrado nada nuevo para este libro.</p><div class="detail-actions"><button class="btn secondary" type="button" id="metaBack">Volver</button></div>`}`;
+        : `<p>No se ha encontrado nada nuevo para ${isBg ? 'este juego' : 'este libro'}.</p><div class="detail-actions"><button class="btn secondary" type="button" id="metaBack">Volver</button></div>`}`;
     $('#metaBack').onclick = () => openItem(id);
     const f = $('#metaForm');
     if (f) f.onsubmit = async (e) => {
@@ -1933,7 +2058,7 @@
   // ---------------------------------------------------------------- Panel: gráficas de lectura
   // Colores (paleta validada para daltonismo y contraste sobre el fondo blanco):
   // serie 1 = Leído (azul), serie 2 = Quiero leer (naranja). El texto nunca va en el color de la serie.
-  const CHART = { read: '#2a78d6', want: '#eb6834', grid: '#e1e6ec', axis: '#7a8794' };
+  const CHART = { read: '#2a78d6', want: '#eb6834', grid: 'var(--line)', axis: 'var(--muted)' };
   const periodLabel = (p) => (p.length === 7 ? `${MONTHS_LONG[+p.slice(5, 7) - 1]} ${p.slice(0, 4)}` : p);
   // Panel → lista: «Leído» (opcionalmente de un año o mes) o «Quiero leer»
   function goToList(section, period = '') {
@@ -1991,7 +2116,7 @@
     const yB = (v) => TOP + ph - (v / maxB) * ph;
     const peak = Math.max(...perMonth.map((l) => l.length));
     const barSvg = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Libros leídos por mes en ${year}: ${total} en total">
-      ${scB.ticks.map((v) => `<line x1="${L}" x2="${W - R}" y1="${yB(v)}" y2="${yB(v)}" stroke="${CHART.grid}" stroke-width="1"/>
+      ${scB.ticks.map((v) => `<line x1="${L}" x2="${W - R}" y1="${yB(v)}" y2="${yB(v)}" style="stroke:${CHART.grid}" stroke-width="1"/>
         <text x="${L - 6}" y="${yB(v) + 4}" text-anchor="end" class="ax">${v}</text>`).join('')}
       ${perMonth.map((l, m) => {
         const x = L + slot * m + (slot - bw) / 2, h = (l.length / maxB) * ph, y0 = TOP + ph, r = Math.min(4, h);
@@ -2017,15 +2142,15 @@
     const endLabel = (k, yy, name, color) => `<line x1="${xG(lm) + 6}" x2="${xG(lm) + 16}" y1="${yG(last[k])}" y2="${yy}" stroke="${color}" stroke-width="2"/>
       <text x="${xG(lm) + 20}" y="${yy + 4}" class="lbl lbl-link" data-go="${k === 'read' ? 'leido' : 'quiero-leer'}">${name} <tspan class="lblv">${last[k]}</tspan></text>`;
     const lineSvg = `<svg class="chart" data-max="${maxG}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Crecimiento en ${year}: ${last.read} leídos y ${last.want} en Quiero leer al final del periodo">
-      ${scG.ticks.map((v) => `<line x1="${L}" x2="${L + gw}" y1="${yG(v)}" y2="${yG(v)}" stroke="${CHART.grid}" stroke-width="1"/>
+      ${scG.ticks.map((v) => `<line x1="${L}" x2="${L + gw}" y1="${yG(v)}" y2="${yG(v)}" style="stroke:${CHART.grid}" stroke-width="1"/>
         <text x="${L - 6}" y="${yG(v) + 4}" text-anchor="end" class="ax">${v}</text>`).join('')}
       ${MONTHS.map((n, m) => (gslot >= 30 || m % 2 === 0 ? `<text x="${xG(m)}" y="${H - 8}" text-anchor="middle" class="ax">${n}</text>` : '')).join('')}
-      <line class="xhair" x1="0" x2="0" y1="${TOP}" y2="${TOP + ph}" stroke="${CHART.axis}" stroke-width="1" visibility="hidden"/>
+      <line class="xhair" x1="0" x2="0" y1="${TOP}" y2="${TOP + ph}" style="stroke:${CHART.axis}" stroke-width="1" visibility="hidden"/>
       ${pts.length ? `<path d="${line('want')}" fill="none" stroke="${CHART.want}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
       <path d="${line('read')}" fill="none" stroke="${CHART.read}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-      ${['want', 'read'].map((k) => `<circle class="dot dot-${k}" r="4" cx="0" cy="0" fill="${CHART[k]}" stroke="#fff" stroke-width="2" visibility="hidden"/>`).join('')}
-      <circle r="4" cx="${xG(lm)}" cy="${yG(last.want)}" fill="${CHART.want}" stroke="#fff" stroke-width="2"/>
-      <circle r="4" cx="${xG(lm)}" cy="${yG(last.read)}" fill="${CHART.read}" stroke="#fff" stroke-width="2"/>
+      ${['want', 'read'].map((k) => `<circle class="dot dot-${k}" r="4" cx="0" cy="0" fill="${CHART[k]}" style="stroke:var(--card)" stroke-width="2" visibility="hidden"/>`).join('')}
+      <circle r="4" cx="${xG(lm)}" cy="${yG(last.want)}" fill="${CHART.want}" style="stroke:var(--card)" stroke-width="2"/>
+      <circle r="4" cx="${xG(lm)}" cy="${yG(last.read)}" fill="${CHART.read}" style="stroke:var(--card)" stroke-width="2"/>
       ${endLabel('read', yr, 'Leído', CHART.read)}${endLabel('want', yw, 'Quiero leer', CHART.want)}` : ''}
       ${pts.map((_, m) => `<rect class="hit" x="${xG(m) - gslot / 2}" y="${TOP}" width="${gslot}" height="${ph}" data-tip="line" data-m="${m}"/>`).join('')}
       ${pts.length ? `<path class="line-hit" d="${line('want')}" data-go="quiero-leer"><title>Ver la lista de Quiero leer</title></path>
@@ -2308,6 +2433,7 @@
   }
 
   loadMetaSources();
+  loadBgSources();
   reload().then(migrateLegacy).then(() => { save(); if (!location.hash) location.replace(link('catalogo')); route(); }).catch(() => {
     $('#app').innerHTML = `<div class="card empty"><div class="big">🔌</div><h2>No se puede conectar con el servidor</h2>
       <p>Arranca la aplicación con <code>python3 server.py</code> y abre <a href="http://localhost:8000">http://localhost:8000</a>.</p></div>`;

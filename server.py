@@ -28,6 +28,7 @@ from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import boardgames
 import calibre_opds
 import metadata
 
@@ -1381,6 +1382,11 @@ def build_routes(db):
     route("GET", "/metadata/sources")(lambda body: [{"id": s.id, "name": s.name, "configured": s.configured()} for s in sources])
     route("POST", "/metadata/lookup")(lambda body: db.localize_series(metadata.lookup(
         sources, body.get("isbn", ""), str(body.get("title", ""))[:300], str(body.get("author", ""))[:200], body.get("have") or [])))
+    gameupc, bgg = boardgames.sources_from_env(os.environ.get)
+    route("GET", "/boardgames/sources")(lambda body: [{"id": s.id, "name": s.name, "configured": s.configured()} for s in (gameupc, bgg)])
+    route("POST", "/boardgames/lookup")(lambda body: boardgames.lookup(
+        gameupc, bgg, str(body.get("upc", ""))[:20], str(body.get("title", ""))[:300],
+        body.get("bggId") if str(body.get("bggId", "")).isdigit() else None, str(body.get("search", ""))[:200]))
     route("GET", "/metadata/bulk")(lambda body: job.status())
     route("POST", "/metadata/bulk")(lambda body: job.start())
     route("POST", "/metadata/bulk/cancel")(lambda body: job.cancel())

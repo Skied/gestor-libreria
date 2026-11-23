@@ -4,6 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Biblioteca</title>
+  <meta name="theme-color" content="#1f2a37">
+  <script>
+    // Tema antes de pintar: «biblioteca-tema» = auto | claro | oscuro (ver app.js)
+    (function () {
+      var t = 'auto';
+      try { t = localStorage.getItem('biblioteca-tema') || 'auto'; } catch (e) {}
+      var dark = t === 'oscuro' || (t !== 'claro' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    })();
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700;900&display=swap" rel="stylesheet">
   <link rel="icon" href="favicon.ico" sizes="any">
@@ -20,6 +30,7 @@
       <a href="#/videojuegos" data-group="videogame"><span class="nav-icon">🎮</span> Videojuegos</a>
     </nav>
     <div class="account">
+      <button type="button" class="gear" id="themeBtn" title="Tema" aria-label="Tema">🌗</button>
       <a href="#/ajustes" class="gear" id="gear" title="Ajustes" aria-label="Ajustes">⚙</a>
       <div class="avatar">B</div>
       <span class="account-name">Mi cuenta</span>
