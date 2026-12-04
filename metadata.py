@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-UA = "Biblioteca/1.0 (catalogo personal; +https://github.com/law-oz/gestor-libreria)"
+UA = "Biblioteca/1.0 (catalogo personal; +https://github.com/Skied/gestor-libreria)"
 TIMEOUT = 15
 MAX_COVER_BYTES = 8 * 1024 * 1024
 
