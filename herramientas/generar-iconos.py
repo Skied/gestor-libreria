@@ -1,6 +1,6 @@
 """Genera los iconos y el logo de la cabecera de BBV Collection a partir de herramientas/logo-bbv.png
 (las letras «BBV» con un libro, un meeple y un mando sobre una balda; solo se usa su forma, el
-canal alfa). Se pinta con la paleta de la app: letras blancas, balda en el azul de acento y fondo
+canal alfa). Se pinta con la paleta de la app: letras blancas, balda en el naranja de acento y fondo
 azul marino (styles.css).
 Uso: python3 herramientas/generar-iconos.py   (requiere Pillow; escribe en la raíz del repo)
 - logo.png: el logo de la cabecera, con fondo transparente para que quede sobre la barra.
@@ -9,7 +9,7 @@ Uso: python3 herramientas/generar-iconos.py   (requiere Pillow; escribe en la ra
 from pathlib import Path
 from PIL import Image, ImageDraw
 
-NAVY, ACCENT, WHITE = "#1f2a37", "#2f8fd8", "#ffffff"
+NAVY, ACCENT, WHITE = "#1f2a37", "#e98a3d", "#ffffff"   # --navy y --accent de styles.css
 SHELF_ROW = 356              # en logo-bbv.png, de esta fila hacia abajo está la balda
 HERE = Path(__file__).resolve().parent
 out = HERE.parent
