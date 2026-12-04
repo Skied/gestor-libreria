@@ -22,7 +22,7 @@ TIMEOUT = 15
 MAX_COVER_BYTES = 8 * 1024 * 1024
 
 # Campos que puede aportar una fuente (mismos nombres que la API de ítems)
-FIELDS = ("title", "creators", "publisher", "publishDate", "length", "description",
+FIELDS = ("title", "creators", "isbn", "publisher", "publishDate", "length", "description",
           "cover", "genres", "group", "seriesOrder", "hcSeriesId", "seriesDone")
 # hcSeriesId: id de la serie en Hardcover · seriesDone: Hardcover la da por completada
 
@@ -118,6 +118,74 @@ def _uniq(items, limit=8):
     return out[:limit]
 
 
+# ------------------------------------------------------------------ ISBN
+def valid_isbn(s):
+    """ISBN-10/13 limpio y con dígito de control correcto, o ""."""
+    s = re.sub(r"[^0-9Xx]", "", str(s or "")).upper()
+    if len(s) == 13 and s.isdigit():
+        return s if sum(int(c) * (1 if i % 2 == 0 else 3) for i, c in enumerate(s)) % 10 == 0 else ""
+    if len(s) == 10 and s[:9].isdigit() and (s[9].isdigit() or s[9] == "X"):
+        total = sum((10 - i) * (10 if c == "X" else int(c)) for i, c in enumerate(s))
+        return s if total % 11 == 0 else ""
+    return ""
+
+
+def best_isbn(values):
+    """De una lista de ISBN (10 y 13 de la misma edición), el ISBN-13 válido o, si no, el 10."""
+    ok = [v for v in (valid_isbn(x) for x in values or []) if v]
+    return next((v for v in ok if len(v) == 13), ok[0] if ok else "")
+
+
+_ES = {"el", "la", "los", "las", "del", "y", "un", "una", "que", "en", "con", "por", "para", "su", "sus", "mi", "al"}
+_EN = {"the", "of", "and", "an", "her", "his", "my", "in", "on", "to", "with", "for", "their", "is"}
+
+
+def guess_lang(title):
+    """Idioma probable de un título («es», «en» o «» si no se sabe): sirve para
+    preferir la edición en ese idioma cuando hay varias con el mismo libro."""
+    t = str(title or "").lower()
+    if re.search(r"[ñáéíóú¿¡]", t):
+        return "es"
+    w = re.findall(r"[a-z]+", t)
+    es, en = sum(x in _ES for x in w), sum(x in _EN for x in w)
+    return "es" if es > en else "en" if en > es else ""
+
+
+LANG_CODES = {"es": ("es", "spa", "spanish", "español"), "en": ("en", "eng", "english", "inglés")}
+
+
+def same_lang(lang, value):
+    return bool(lang) and str(value or "").lower() in LANG_CODES.get(lang, ())
+
+
+_VOL_RE = re.compile(r"\b(book|libro|vol|volume|volumen|tomo|part|parte|n[º°o]?)\.?\s*"
+                     r"(\d+|one|two|three|four|five|six|seven|eight|nine|ten|i{1,3}|iv|v|"
+                     r"uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\b.*$", re.I)
+
+
+def _main_title(t):
+    t = re.split(r"[:(\[]|\s[-–—]\s", str(t or ""))[0]
+    return _words(_VOL_RE.sub("", t))
+
+
+def same_book(title, author, found_title, found_authors):
+    """Para dar por bueno un ISBN encontrado por título hay que estar seguros de que
+    es este libro: título principal casi idéntico («Her Beasts» ≠ «Beauty and Her
+    Beasts») y el mismo autor (sin autor no se arriesga)."""
+    aw = _words(author)
+    if not aw or not aw & _words(found_authors):
+        return False
+    wanted_parts = [title] + (str(title).split(" / ") if " / " in str(title or "") else [])
+    found_parts = [found_title] + (str(found_title).split(" / ") if " / " in str(found_title or "") else [])
+    for w in wanted_parts:
+        a = _main_title(w)
+        for f in found_parts:
+            b = _main_title(f)
+            if a and b and len(a & b) / len(a | b) >= 0.8:
+                return True
+    return False
+
+
 # ------------------------------------------------------------------ fuentes
 class OpenLibrary:
     id, name = "openlibrary", "Open Library"
@@ -151,14 +219,23 @@ class OpenLibrary:
                 return out
         if not title:
             return None
-        q = {"title": title, "limit": 1, "fields": "title,author_name,first_publish_year,cover_i,publisher,number_of_pages_median"}
+        # «key» y «editions.key» hacen falta: sin ellos Open Library devuelve «editions» vacío
+        q = {"title": title, "limit": 1, "fields": "key,title,author_name,first_publish_year,cover_i,publisher,number_of_pages_median,"
+             "editions,editions.key,editions.title,editions.isbn,editions.language"}
         if author:
             q["author"] = author
+        lang = {"es": "spa", "en": "eng"}.get(guess_lang(title))
+        if lang:
+            q["lang"] = lang  # la edición destacada será la de ese idioma, si la hay
         j = _json("https://openlibrary.org/search.json?" + urllib.parse.urlencode(q)) or {}
         d = (j.get("docs") or [None])[0]
         if not d:
             return None
+        # «editions» trae la edición que mejor encaja con la búsqueda (título y, con «lang», idioma)
+        ed = ((d.get("editions") or {}).get("docs") or [{}])[0]
+        isbn_found = best_isbn(ed.get("isbn")) if same_book(title, author, ed.get("title"), d.get("author_name")) else ""
         return {
+            "isbn": isbn_found,
             "title": d.get("title", ""),
             "creators": ", ".join(d.get("author_name", [])),
             "publisher": (d.get("publisher") or [""])[0],
@@ -185,10 +262,26 @@ class GoogleBooks:
         else:
             return None
         j = _json("https://www.googleapis.com/books/v1/volumes?" + urllib.parse.urlencode(
-            {"q": q, "maxResults": 1, "key": self.key})) or {}
-        v = ((j.get("items") or [{}])[0]).get("volumeInfo")
-        if not v:
+            {"q": q, "maxResults": 1 if isbn else 10, "key": self.key})) or {}
+        vols = [it.get("volumeInfo") for it in j.get("items") or [] if it.get("volumeInfo")]
+        if not vols:
             return None
+        v, isbn_found = vols[0], ""
+        if not isbn:
+            # entre los resultados, el que es este libro (título y autor), mejor en el idioma del título
+            full = lambda x: x.get("title", "") + (": " + x["subtitle"] if x.get("subtitle") else "")
+            mine = [x for x in vols if same_book(title, author, full(x), ", ".join(x.get("authors", [])))]
+            lang = guess_lang(title)
+            mine.sort(key=lambda x: not same_lang(lang, x.get("language")))
+            if mine:
+                v = mine[0]
+                # el ISBN, de esa edición o de otra del mismo libro en el mismo idioma (el ebook suele no tenerlo)
+                for x in mine:
+                    if x is v or x.get("language") == v.get("language"):
+                        isbn_found = best_isbn(i.get("identifier") for i in x.get("industryIdentifiers") or []
+                                               if i.get("type") in ("ISBN_13", "ISBN_10"))
+                        if isbn_found:
+                            break
         links = v.get("imageLinks") or {}
         cover = next((links[k] for k in ("extraLarge", "large", "medium", "small", "thumbnail", "smallThumbnail") if links.get(k)), "")
         if cover:
@@ -200,6 +293,7 @@ class GoogleBooks:
         return {
             "title": v.get("title", "") + (": " + v["subtitle"] if v.get("subtitle") else ""),
             "creators": ", ".join(v.get("authors", [])),
+            "isbn": isbn_found,
             "publisher": v.get("publisher", ""),
             "publishDate": _year(v.get("publishedDate")),
             "length": _pages(v.get("pageCount")),
@@ -325,7 +419,30 @@ class Hardcover:
         d = self._gql(f"""query($id: Int!) {{ books(where: {{id: {{_eq: $id}}}}, limit: 1) {{ {self.BOOK_FIELDS} }} }}""",
                       {"id": int(hit["id"])})
         b = (d.get("books") or [None])[0]
-        return self._with_canonical(self._book(b), b) if b else None
+        if not b:
+            return None
+        out = self._with_canonical(self._book(b), b)
+        out["isbn"] = self._isbn_for(b, title, author)
+        return out
+
+    def _isbn_for(self, b, title, author):
+        """ISBN de la edición de ese libro con el mismo título (así un título en castellano
+        da la edición española), mejor en el idioma del título y con más lectores."""
+        try:
+            d = self._gql("""query($id: Int!) { editions(where: {book_id: {_eq: $id}, _or: [{isbn_13: {_is_null: false}},
+                {isbn_10: {_is_null: false}}]}, order_by: {users_count: desc_nulls_last}, limit: 50) {
+                title isbn_13 isbn_10 language { code2 } } }""", {"id": int(b["id"])})
+        except SourceError:
+            return ""
+        authors = ", ".join(c["author"]["name"] for c in b.get("contributions") or [] if (c.get("author") or {}).get("name"))
+        lang = guess_lang(title)
+        eds = [e for e in d.get("editions") or [] if same_book(title, author, e.get("title") or b.get("title"), authors)]
+        eds.sort(key=lambda e: not same_lang(lang, (e.get("language") or {}).get("code2")))  # estable: conserva lectores
+        for e in eds:
+            found = best_isbn([e.get("isbn_13"), e.get("isbn_10")])
+            if found:
+                return found
+        return ""
 
 
 class CalibreWeb:
@@ -394,9 +511,14 @@ class CalibreWeb:
             order = str(int(idx)) if idx == int(idx) else str(idx)
         except (TypeError, ValueError):
             order = ""
+        ids = best.get("identifiers") or {}
+        found = ""
+        if not isbn and same_book(title, author, best.get("title"), ", ".join(best.get("authors") or [])):
+            found = best_isbn([ids.get("isbn")] if isinstance(ids, dict) else [])
         return {
             "title": best.get("title", ""),
             "creators": ", ".join(best.get("authors") or []),
+            "isbn": found,
             "publisher": best.get("publisher", ""),
             "publishDate": _year(best.get("publishedDate")),
             "description": _clean_text(best.get("description")),
@@ -454,13 +576,14 @@ def lookup(sources, isbn="", title="", author="", have=None):
     have = set(have or ())
     data, origin, report = {}, {}, []
     weak_genres = None
+    wanted = WANTED + (() if isbn else ("isbn",))  # sin ISBN, también se busca
     for src in sources:
         entry = {"id": src.id, "name": src.name}
         report.append(entry)
         if not src.configured():
             entry["status"] = "not_configured"
             continue
-        missing = [f for f in WANTED if f not in have and not data.get(f)]
+        missing = [f for f in wanted if f not in have and not data.get(f)]
         if missing == ["genres"] and weak_genres and src.id in WEAK_GENRES:
             missing = []
         if not missing:
@@ -482,6 +605,8 @@ def lookup(sources, isbn="", title="", author="", have=None):
         if not res:
             entry["status"] = "not_found"
             continue
+        if isbn or not valid_isbn(res.get("isbn")):
+            res.pop("isbn", None)  # el que ya tiene el libro no se toca; los inválidos no valen
         if src.id in WEAK_GENRES and res.get("genres"):
             # las categorías de Google son poco fiables («Psychology» para una novela):
             # solo se usan si ninguna otra fuente da géneros

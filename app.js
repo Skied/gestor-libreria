@@ -1691,7 +1691,7 @@
   // ---------------------------------------------------------------- Metadatos (cascada en el servidor)
   // Open Library → Google Books → Hardcover → Calibre-Web: solo los configurados y solo si falta algo.
   let metaSources = null;
-  const META_FIELDS = { cover: 'Portada', title: 'Título', creators: 'Autor/es', publisher: 'Editorial', publishDate: 'Publicación', length: 'Páginas', description: 'Descripción', genres: 'Géneros', group: 'Serie', seriesOrder: 'Nº en la serie', bookKind: 'Tipo de libro' };
+  const META_FIELDS = { cover: 'Portada', title: 'Título', creators: 'Autor/es', isbn: 'ISBN', publisher: 'Editorial', publishDate: 'Publicación', length: 'Páginas', description: 'Descripción', genres: 'Géneros', group: 'Serie', seriesOrder: 'Nº en la serie', bookKind: 'Tipo de libro' };
   const metaSourceNames = () => (metaSources || [{ name: 'Open Library', configured: true }]).filter((s) => s.configured).map((s) => s.name).join(', ');
   async function loadMetaSources() { try { metaSources = await api('GET', '/metadata/sources'); } catch (e) { /* se reintenta luego */ } }
   const metaLookup = (q) => api('POST', '/metadata/lookup', q);

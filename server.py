@@ -812,8 +812,8 @@ def valid_date(v):
 # ------------------------------------------------------------------ metadatos en bloque
 class MetadataJob:
     """Completa en segundo plano los libros a los que les falta portada guardada,
-    géneros, descripción, páginas, editorial o fecha. Nunca sobrescribe datos."""
-    FILL = ("publisher", "publishDate", "length", "description", "genres")
+    géneros, descripción, páginas, editorial, fecha o ISBN. Nunca sobrescribe datos."""
+    FILL = ("isbn", "publisher", "publishDate", "length", "description", "genres")
     PAUSE = 1.2  # Hardcover permite unas 60 consultas por minuto
 
     def __init__(self, db, sources):
@@ -830,7 +830,7 @@ class MetadataJob:
     @staticmethod
     def needs(it):
         return it["type"] == "book" and (not it["cover"].startswith("/covers/") or not it["genres"] or not it["description"]
-                                         or not it["length"] or not it["publisher"] or not it["publishDate"])
+                                         or not it["length"] or not it["publisher"] or not it["publishDate"] or not it["isbn"])
 
     def start(self):
         with self.lock:
