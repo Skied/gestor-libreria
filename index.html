@@ -3,7 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Biblioteca</title>
+  <title>BBV Collection</title>
+  <meta name="description" content="BBV Collection: libros, juegos de mesa y videojuegos. One place, One collection.">
+  <meta name="apple-mobile-web-app-title" content="BBV Collection">
   <meta name="theme-color" content="#1f2a37">
   <script>
     // Tema antes de pintar: «biblioteca-tema» = auto | claro | oscuro (ver app.js)
@@ -22,7 +24,10 @@
 </head>
 <body>
   <header class="topbar">
-    <a href="#/libros" class="logo">biblio<span>teca</span></a>
+    <a href="#/libros" class="logo" aria-label="BBV Collection, inicio">
+      <img src="logo.png" alt="" width="94" height="40">
+      <span class="logo-text"><b>BBV <span>Collection</span></b><small>One place, One collection</small></span>
+    </a>
     <button class="icon-btn menu-toggle" id="menuToggle" type="button" aria-label="Abrir menú" aria-controls="sidenav" aria-expanded="false">☰</button>
     <nav class="mainnav" id="mainnav" aria-label="Grupos">
       <a href="#/libros" data-group="book"><span class="nav-icon">📚</span> Librería</a>
