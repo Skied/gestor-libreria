@@ -205,7 +205,8 @@ class OpenLibrary:
                     "publisher": ", ".join(p.get("name", "") for p in b.get("publishers", [])),
                     "publishDate": _year(b.get("publish_date")),
                     "length": _pages(b.get("number_of_pages")),
-                    "cover": (b.get("cover") or {}).get("large") or (b.get("cover") or {}).get("medium", ""),
+                    # a veces da «/b/id/-1-L.jpg» (sin portada): se descarta
+                    "cover": re.sub(r"^.*/b/id/-\d+-[SML]\.jpg$", "", (b.get("cover") or {}).get("large") or (b.get("cover") or {}).get("medium", "")),
                     # Los «subjects» de Open Library no son géneros fiables («orphans», «nyt:…»): no se usan.
                 }
                 work = (b.get("works") or [{}])[0].get("key") if b.get("works") else None
@@ -241,7 +242,7 @@ class OpenLibrary:
             "publisher": (d.get("publisher") or [""])[0],
             "publishDate": str(d.get("first_publish_year") or ""),
             "length": _pages(d.get("number_of_pages_median")),
-            "cover": f"https://covers.openlibrary.org/b/id/{d['cover_i']}-L.jpg" if d.get("cover_i") else "",
+            "cover": f"https://covers.openlibrary.org/b/id/{d['cover_i']}-L.jpg" if (d.get("cover_i") or 0) > 0 else "",
         }
 
 

@@ -1937,7 +1937,7 @@
       publisher: (d.publisher || [])[0] || '',
       publishDate: d.first_publish_year ? String(d.first_publish_year) : '',
       length: d.number_of_pages_median ? String(d.number_of_pages_median) : '',
-      cover: d.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-M.jpg` : '',
+      cover: d.cover_i > 0 ? `https://covers.openlibrary.org/b/id/${d.cover_i}-M.jpg` : '',
     }));
   }
 
