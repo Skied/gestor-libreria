@@ -564,6 +564,17 @@ class Database:
         except metadata.SourceError as e:
             raise ApiError(HTTPStatus.BAD_REQUEST, str(e)[:1].upper() + str(e)[1:])
 
+    def amazon_cover(self, data):
+        """Portada desde un enlace de Amazon (o su código ASIN / ISBN-10): se guarda en el servidor."""
+        try:
+            code = metadata.amazon_code(data.get("link"))
+            url = metadata.amazon_cover(code)
+            if not url:
+                raise ApiError(HTTPStatus.NOT_FOUND, f"Amazon no tiene portada para ese producto ({code})")
+            return {"cover": metadata.store_cover(url, self.covers_dir), "code": code}
+        except metadata.SourceError as e:
+            raise ApiError(HTTPStatus.BAD_REQUEST, str(e)[:1].upper() + str(e)[1:])
+
     def _localize_cover(self, data):
         """Si la portada es una URL externa, se descarga y se guarda en el servidor.
         Si no se puede, se deja la URL tal cual."""
@@ -1442,6 +1453,7 @@ def build_routes(db):
     route("PUT", "/loans/(?P<id>[\\w-]+)")(lambda body, id: db.update_loan(id, body))
     route("POST", "/import")(lambda body: db.import_all(body))
     route("POST", "/covers")(lambda body: db.upload_cover(body))
+    route("POST", "/covers/amazon")(lambda body: db.amazon_cover(body))
     sources = metadata.sources_from_env()
     job = MetadataJob(db, sources)
     route("GET", "/metadata/sources")(lambda body: [{"id": s.id, "name": s.name, "configured": s.configured()} for s in sources])

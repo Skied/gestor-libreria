@@ -445,6 +445,70 @@ class Hardcover:
         return ""
 
 
+def isbn10_of(isbn):
+    """ISBN-10 equivalente (solo existe para los ISBN-13 que empiezan por 978)."""
+    isbn = re.sub(r"[^0-9Xx]", "", str(isbn or "")).upper()
+    if len(isbn) == 10:
+        return isbn
+    if len(isbn) != 13 or not isbn.startswith("978"):
+        return ""
+    body = isbn[3:12]
+    c = (11 - sum((10 - k) * int(d) for k, d in enumerate(body)) % 11) % 11
+    return body + ("X" if c == 10 else str(c))
+
+
+AMAZON_IMG = "https://m.media-amazon.com/images/P/{}.01.LZZZZZZZ.jpg"
+_ASIN_RE = re.compile(r"/(?:dp|gp/product|gp/aw/d|d|o/ASIN|exec/obidos/asin|product)/([A-Z0-9]{10})(?=[/?#&]|$)", re.I)
+
+
+def amazon_cover(code):
+    """Portada de Amazon por ASIN o ISBN-10 (dirección no oficial). Si no la tiene, Amazon
+    devuelve una imagen de un píxel: entonces no hay portada."""
+    status, headers, _, body = _request(AMAZON_IMG.format(code), headers={"Accept": "image/*"}, timeout=15)
+    ok = status == 200 and (headers.get("Content-Type") or "").startswith("image/") and len(body) >= 1000
+    return AMAZON_IMG.format(code) if ok else ""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **kw):
+        return None
+
+
+def amazon_code(link):
+    """ASIN de un enlace de Amazon (también los cortos de la app, amzn.eu/d/…, que
+    redirigen a la ficha) o el propio código si se pega tal cual."""
+    link = str(link or "").strip()
+    if re.fullmatch(r"[A-Za-z0-9]{10}", link):
+        return link.upper()
+    opener = urllib.request.build_opener(_NoRedirect)
+    for _ in range(4):
+        if not re.match(r"^https?://([a-z0-9-]+\.)*(amazon\.[a-z.]+|amzn\.[a-z]+|a\.co)(/|$)", link, re.I):
+            raise SourceError("no es un enlace de Amazon")
+        m = _ASIN_RE.search(urllib.parse.urlsplit(link).path)
+        if m:
+            return m.group(1).upper()
+        status, headers, _, _ = _request(link, opener=opener, timeout=15)
+        loc = headers.get("Location") if 300 <= status < 400 and headers else None
+        if not loc:
+            break
+        link = urllib.parse.urljoin(link, loc)
+    raise SourceError("no se encontró el código del producto en el enlace")
+
+
+class AmazonCovers:
+    """Solo portadas: Amazon por el ISBN-10 (libros con ISBN 978…). Es la última fuente."""
+    id, name = "amazon", "Amazon (portadas)"
+    provides = ("cover",)
+
+    def configured(self):
+        return True
+
+    def lookup(self, isbn, title, author):
+        code = isbn10_of(isbn)
+        cover = amazon_cover(code) if code else ""
+        return {"cover": cover} if cover else None
+
+
 class CalibreWeb:
     """«Obtener metadatos» de Calibre-Web (función interna: requiere iniciar sesión)."""
     id, name = "calibreweb", "Calibre-Web"
@@ -536,6 +600,7 @@ def sources_from_env(env=os.environ.get):
         Hardcover(env("BIBLIOTECA_HARDCOVER_TOKEN", "")),
         CalibreWeb(env("BIBLIOTECA_CALIBRE_WEB_URL", ""), env("BIBLIOTECA_CALIBRE_WEB_USER", ""),
                    env("BIBLIOTECA_CALIBRE_WEB_PASSWORD", "")),
+        AmazonCovers(),
     ]
 
 
@@ -586,7 +651,8 @@ def lookup(sources, isbn="", title="", author="", have=None):
         missing = [f for f in wanted if f not in have and not data.get(f)]
         if missing == ["genres"] and weak_genres and src.id in WEAK_GENRES:
             missing = []
-        if not missing:
+        provides = getattr(src, "provides", None)   # fuentes que solo dan algunos campos (Amazon: portada)
+        if not missing or (provides and not set(missing) & set(provides)):
             entry["status"] = "skipped"
             continue
         try:
@@ -597,7 +663,7 @@ def lookup(sources, isbn="", title="", author="", have=None):
         except Exception as e:  # noqa: BLE001 — una fuente rota no debe parar la cascada
             entry.update(status="error", error=f"fallo inesperado: {e!r}"[:200])
             continue
-        if res and title and not title_matches(title, res.get("title"), loose=bool(isbn)):
+        if res and title and res.get("title") and not title_matches(title, res.get("title"), loose=bool(isbn)):
             # sin ISBN el título debe coincidir; con ISBN también (hay ISBN mal registrados
             # que en cada base de datos apuntan a un libro distinto), aunque con más margen.
             # Si el ISBN lleva a otro libro (o a una ficha provisional, «Autor Bk 6 PB»),

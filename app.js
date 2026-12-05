@@ -956,7 +956,7 @@
                 <label class="btn small secondary cam-only"><i class="ic ic-camera"></i> Hacer foto<input type="file" accept="image/*" capture="environment" id="coverCam" hidden></label>
                 <button type="button" class="btn small secondary" id="coverClear">Quitar</button>
               </div>
-              <input class="input" name="cover" value="${esc(it.cover)}" placeholder="o pega la dirección de una imagen${it.type === 'book' ? ' (vacío: Open Library por ISBN)' : ''}">
+              <input class="input" name="cover" value="${esc(it.cover)}" placeholder="o pega la dirección de una imagen o un enlace de Amazon">
               <small class="muted" id="coverMsg"></small>
             </div>
           </div>
@@ -1052,7 +1052,22 @@
       $('#coverPrev').innerHTML = url ? `<img src="${esc(url)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{textContent:'Sin portada'}))">` : '<span>Sin portada</span>';
     };
     paintCover();
-    f.cover.addEventListener('change', paintCover);
+    // un enlace de Amazon (también el corto que comparte su app) se convierte en su portada
+    const isAmazon = (v) => /^https?:\/\/([\w-]+\.)*(amazon\.[a-z.]+|amzn\.[a-z]+|a\.co)(\/|$)/i.test(v);
+    f.cover.addEventListener('change', async () => {
+      const v = f.cover.value.trim(), msg = $('#coverMsg');
+      if (!isAmazon(v)) { paintCover(); return; }
+      const submit = f.querySelector('[type=submit]');
+      msg.className = 'muted'; msg.textContent = 'Buscando la portada en Amazon…'; submit.disabled = true;
+      try {
+        const { cover } = await api('POST', '/covers/amazon', { link: v });
+        f.cover.value = cover;
+        msg.textContent = 'Portada de Amazon. Se guardará al pulsar «Guardar».';
+      } catch (e) {
+        f.cover.value = '';
+        msg.className = 'overdue'; msg.textContent = e.message || 'No se pudo obtener la portada de Amazon';
+      } finally { submit.disabled = false; paintCover(); }
+    });
     $('#coverClear').onclick = () => { f.cover.value = ''; $('#coverMsg').textContent = ''; paintCover(); };
     const onPick = async (input) => {
       const file = input.files[0];
