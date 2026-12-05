@@ -158,7 +158,7 @@ ITEM_COLS = {
     "calibreId": "calibre_id",
 }
 # Lectura de ítems: «serie completa» sale de la tabla de series
-ITEM_SELECT = ("SELECT i.*, COALESCE(s.complete, 0) AS series_live FROM items i "
+ITEM_SELECT = ("SELECT i.*, COALESCE(s.complete, -1) AS series_live FROM items i "
                "LEFT JOIN series s ON s.key = i.series_key AND i.type = 'book'")
 READING_COLS = ("read_start", "read_end", "series_complete")
 # borrower: nombre escrito a mano de quien se lleva el ítem (patronId queda para préstamos antiguos)
@@ -222,6 +222,15 @@ class Database:
             # los libros con préstamos activos son, por fuerza, físicos
             self.conn.execute("UPDATE items SET physical = 1 WHERE id IN (SELECT item_id FROM loans WHERE returned = '')")
             print("Migración: añadido el campo físico/digital (los libros pasan a digital salvo los prestados)", flush=True)
+        if (self.conn.execute("PRAGMA user_version").fetchone()[0] or 0) < 1:
+            # «Serie completa» pasa a tener tres estados: 1 completa, 0 incompleta y -1 desconocido.
+            # Hasta ahora 0 era también «sin datos», así que las incompletas pasan a desconocidas.
+            if had_series or item_cols:
+                with self.tx() as c:
+                    c.execute("UPDATE series SET complete = -1 WHERE complete = 0")
+                    c.execute("UPDATE items SET series_complete = -1 WHERE series_complete = 0")
+                print("Migración: las series sin marcar como completas pasan a «desconocido»", flush=True)
+            self.conn.execute("PRAGMA user_version = 1")
         if legacy:
             self._migrate_to_groups()
         elif not self.conn.execute("SELECT 1 FROM collections LIMIT 1").fetchone():
@@ -319,7 +328,10 @@ class Database:
                 out[k] = json.loads(out[k] or "[]")
         if "series_live" in row.keys():
             out["seriesComplete"] = row["series_live"]
-        for k in ("seriesComplete", "physical", "owned"):
+        if "seriesComplete" in out:   # 1 completa, 0 incompleta, -1 desconocido (None)
+            v = out["seriesComplete"]
+            out["seriesComplete"] = None if v is None or v < 0 else bool(v)
+        for k in ("physical", "owned"):
             if k in out:
                 out[k] = bool(out[k])
         if out.get("patronId") is None and "patronId" in out:
@@ -390,7 +402,7 @@ class Database:
                 raise ApiError(HTTPStatus.BAD_REQUEST, "La fecha de fin de lectura es anterior a la de inicio")
             if status != "abandoned":
                 status = "completed" if read_end else "inprogress" if read_start else "notbegun"
-            series_complete = 1 if truthy(it.get("seriesComplete")) else 0
+            series_complete = series_state(it.get("seriesComplete"))
             physical = 1 if truthy(it.get("physical")) else 0
             book_kind = it.get("bookKind") or "novel"
             if book_kind not in BOOK_KINDS:
@@ -423,7 +435,7 @@ class Database:
     def _sync_series(conn, it, explicit):
         """«Serie completa» se guarda en la tabla de series. Si el libro lo indica,
         cambia para toda la serie; si no (alta sin ese dato), el libro toma el de
-        la serie, y una serie nueva empieza como incompleta."""
+        la serie, y una serie nueva empieza como «desconocido» (-1)."""
         key = it.get("seriesKey")
         if it["type"] != "book" or not key:
             return
@@ -434,7 +446,7 @@ class Database:
             # copia en cada libro (solo para exportaciones y migraciones)
             conn.execute("UPDATE items SET series_complete = ? WHERE series_key = ?", (it["seriesComplete"], key))
         else:
-            conn.execute("INSERT OR IGNORE INTO series (key, name, complete) VALUES (?, ?, 0)", (key, it["group"]))
+            conn.execute("INSERT OR IGNORE INTO series (key, name, complete) VALUES (?, ?, -1)", (key, it["group"]))
             conn.execute("UPDATE items SET series_complete = (SELECT complete FROM series WHERE key = ?) WHERE id = ?", (key, it["id"]))
 
     @staticmethod
@@ -443,7 +455,7 @@ class Database:
         c.execute("DELETE FROM series")
         c.execute("INSERT INTO series (key, name, complete) SELECT series_key, MIN(grp), MAX(series_complete) "
                   "FROM items WHERE type = 'book' AND series_key != '' GROUP BY series_key")
-        c.execute("UPDATE items SET series_complete = COALESCE((SELECT complete FROM series WHERE key = items.series_key), 0) WHERE type = 'book'")
+        c.execute("UPDATE items SET series_complete = COALESCE((SELECT complete FROM series WHERE key = items.series_key), -1) WHERE type = 'book'")
 
     @staticmethod
     def _collection_type(conn, collection_id):
@@ -506,7 +518,7 @@ class Database:
         tuyas (mismo id o mismo nombre), se usa tu nombre y el libro heredará su «completa».
         Si es una serie nueva, se marca completa solo si Hardcover lo dice."""
         d, origin = res["data"], res["from"]
-        hc_id, done = int(d.pop("hcSeriesId", 0) or 0), bool(d.pop("seriesDone", False))
+        hc_id, done = int(d.pop("hcSeriesId", 0) or 0), d.pop("seriesDone", None)
         origin.pop("hcSeriesId", None), origin.pop("seriesDone", None)
         if not d.get("group"):
             return res
@@ -516,8 +528,8 @@ class Database:
             if rows[0]["name"] != d["group"]:
                 origin["group"] = f"{origin.get('group', '')} → tu serie «{rows[0]['name']}»"
             d["group"] = rows[0]["name"]
-        elif done:
-            d["seriesComplete"] = True
+        elif done is not None:
+            d["seriesComplete"] = bool(done)
             origin["seriesComplete"] = origin.get("group", "")
         if hc_id:
             d["hcSeriesId"] = hc_id  # al guardar el libro se recuerda la relación
@@ -530,7 +542,7 @@ class Database:
             conn.execute("UPDATE series SET hc_id = ? WHERE key = ? AND hc_id <= 0", (hc_id, it["seriesKey"]))
 
     def set_series_complete(self, data):
-        keys, complete = data.get("keys") or [], 1 if truthy(data.get("complete")) else 0
+        keys, complete = data.get("keys") or [], series_state(data.get("complete"))
         if not isinstance(keys, list) or not keys:
             raise ApiError(HTTPStatus.BAD_REQUEST, "Se esperaba una lista de series")
         with self.tx() as c:
@@ -783,6 +795,14 @@ def clean_price(v):
     if not 0 <= n < 100000:
         raise ApiError(HTTPStatus.BAD_REQUEST, f"Precio no válido: {v!r}")
     return f"{n:.2f}"
+
+
+def series_state(v):
+    """«Serie completa»: 1 sí, 0 no, -1 desconocido (None, vacío o -1)."""
+    if v is None or (isinstance(v, (int, float)) and not isinstance(v, bool) and v < 0) \
+            or str(v).strip().lower() in ("", "-1", "null", "none", "unknown", "desconocido", "desconocida"):
+        return -1
+    return 1 if truthy(v) else 0
 
 
 def truthy(v):
@@ -1083,9 +1103,7 @@ class UpcomingJob:
                 if not have:  # sin números no se sabe por dónde vas en la serie
                     continue
                 last = max(have)
-                def valid(b):  # Hardcover tiene alguna fecha errónea («0003-06-20»)
-                    rd = metadata._year(b.get("release_date"))
-                    return rd if len(rd) == 10 and rd >= "1800" else ""
+                valid = release_date
                 dated = [p for p, b in best.items() if valid(b)]
                 last_dated = max(dated) if dated else 0
                 for pos, b in sorted(best.items()):
@@ -1125,9 +1143,18 @@ class UpcomingJob:
                                lastRun=today if ok else self.st["lastRun"])
 
 
+def release_date(b):
+    """Fecha de salida de un libro de Hardcover, o "" (tiene alguna fecha errónea, como «0003-06-20»)."""
+    rd = metadata._year(b.get("release_date"))
+    return rd if len(rd) == 10 and rd >= "1800" else ""
+
+
 class SeriesCheckJob(UpcomingJob):
     """Compara tus series con Hardcover: las que allí figuran como completadas y tú no,
-    y las que tú tienes como completas y allí no lo están."""
+    y las que tú tienes como completas y allí no lo están. Para las de estado desconocido
+    que Hardcover no marca, sugiere uno a partir de sus libros: si anuncia alguno, sigue
+    abierta; si no sale nada desde hace QUIET_YEARS años, probablemente está terminada."""
+    QUIET_YEARS = 3
 
     def __init__(self, db, hardcover):
         super().__init__(db, hardcover)
@@ -1141,15 +1168,40 @@ class SeriesCheckJob(UpcomingJob):
         groups = {}
         for it in self.db.state()["items"]:
             if it["type"] == "book" and it["seriesKey"]:
-                g = groups.setdefault(it["seriesKey"], {"key": it["seriesKey"], "name": it["group"], "items": [], "complete": False})
+                g = groups.setdefault(it["seriesKey"], {"key": it["seriesKey"], "name": it["group"], "items": [], "complete": None})
                 g["items"].append(it)
-                g["complete"] = g["complete"] or it["seriesComplete"]
+                if g["complete"] is not True and it["seriesComplete"] is not None:
+                    g["complete"] = it["seriesComplete"]
         return list(groups.values())
 
     def start(self):
         with self.lock:
-            self.st["results"] = []
+            self.st["results"], self.st["unresolved"] = [], 0
         return super().start()
+
+    def _guess(self, best):
+        """Estado probable de una serie según sus libros en Hardcover (sin los 1.5, 4.5…: extras)."""
+        today = date.today()
+        mains = {p: b for p, b in best.items() if p == int(p) and p >= 1}
+        dated = {p: release_date(b) for p, b in mains.items() if release_date(b)}
+        if not dated:
+            return None
+        last_dated = max(dated)
+        num = lambda p: str(int(p))
+        for p in sorted(mains):
+            rd = dated.get(p, "")
+            if rd > today.isoformat() or (not rd and not mains[p].get("release_date") and p > last_dated):
+                when = f"para el {rd}" if rd else "sin fecha"
+                return {"hcCompleted": False, "source": "announced",
+                        "reason": f"Hardcover anuncia el nº {num(p)} «{mains[p]['title']}» ({when})"}
+        newest = max(dated.values())
+        # solo si Hardcover tiene la serie entera (nº 1, 2, 3… seguidos y al menos dos): con huecos
+        # o un único libro suele ser que la serie está mal enlazada o incompleta allí
+        whole = len(mains) >= 2 and sorted(mains) == list(range(1, len(mains) + 1))
+        if whole and int(newest[:4]) <= today.year - self.QUIET_YEARS:
+            return {"hcCompleted": True, "source": "guess",
+                    "reason": f"Nada nuevo desde {newest[:4]} (el último, el nº {num(max(dated, key=dated.get))}); {len(mains)} libros en Hardcover"}
+        return None
 
     def _run(self, groups):
         results = []
@@ -1165,17 +1217,29 @@ class SeriesCheckJob(UpcomingJob):
                               {"ids": hc_ids[i:i + 50]})
                 for ser in d.get("series") or []:
                     info[int(ser["id"])] = ser
+            guess = []   # desconocidas que Hardcover no marca: se deduce de sus libros
             for g in groups:
                 ser = info.get(ids.get(g["key"], 0))
-                if not ser or ser.get("is_completed") is None:
+                if not ser:
                     continue
-                if bool(ser["is_completed"]) != g["complete"]:
-                    results.append({"key": g["key"], "name": g["name"], "hcName": ser.get("name", ""),
-                                    "hcCompleted": bool(ser["is_completed"]), "books": len(g["items"]),
-                                    "hcBooks": ser.get("primary_books_count") or ser.get("books_count") or 0})
+                row = {"key": g["key"], "name": g["name"], "hcName": ser.get("name", ""), "books": len(g["items"]),
+                       "hcBooks": ser.get("primary_books_count") or ser.get("books_count") or 0, "source": "hardcover", "reason": ""}
+                if ser.get("is_completed") is None:
+                    if g["complete"] is None:
+                        guess.append((g, row))
+                elif bool(ser["is_completed"]) is not g["complete"]:   # también las de estado desconocido
+                    results.append(dict(row, hcCompleted=bool(ser["is_completed"])))
+            books = self._fetch_series([ids[g["key"]] for g, _ in guess]) if guess and not self.cancelled.is_set() else {}
+            for g, row in guess:
+                r = self._guess(books.get(ids[g["key"]], ("", {}))[1])
+                if r:
+                    results.append(dict(row, **r))
+            found = {r["key"] for r in results}
+            unresolved = sum(1 for g in groups if g["complete"] is None and g["key"] not in found)
             with self.lock:
                 self.st["results"] = sorted(results, key=lambda r: (not r["hcCompleted"], r["name"].lower()))
                 self.st["found"] = len(results)
+                self.st["unresolved"] = max(0, unresolved)
                 self.st["done"] = len(groups)
         except metadata.SourceError as e:
             self._note(f"Hardcover: {e}")

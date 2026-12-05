@@ -10,32 +10,32 @@
   const UI_KEY = 'biblioteca.ui.v1';
   // Grupos del menú superior: cada uno tiene un único tipo de ítem.
   const TYPES = {
-    book: { slug: 'libros', group: 'Librería', label: 'Libro', plural: 'Libros', icon: '📚', creator: 'Autor/es', length: 'Páginas', code: 'ISBN', published: 'Publicación original' },
-    boardgame: { slug: 'juegos-de-mesa', group: 'Juegos de mesa', label: 'Juego de mesa', plural: 'Juegos de mesa', icon: '🎲', creator: 'Diseñador/es', length: 'Duración (min)', code: 'EAN / UPC', published: 'Publicado' },
-    videogame: { slug: 'videojuegos', group: 'Videojuegos', label: 'Videojuego', plural: 'Videojuegos', icon: '🎮', creator: 'Plataforma', length: 'Duración (h)', code: 'EAN / UPC', published: 'Publicado' },
+    book: { slug: 'libros', group: 'Libros', label: 'Libro', plural: 'Libros', icon: '<i class="ic ic-book-open"></i>', creator: 'Autor/es', length: 'Páginas', code: 'ISBN', published: 'Publicación' },
+    boardgame: { slug: 'juegos-de-mesa', group: 'Juegos de mesa', label: 'Juego de mesa', plural: 'Juegos de mesa', icon: '<i class="ic ic-meeple"></i>', creator: 'Diseñador/es', length: 'Duración (min)', code: 'EAN / UPC', published: 'Publicado' },
+    videogame: { slug: 'videojuegos', group: 'Videojuegos', label: 'Videojuego', plural: 'Videojuegos', icon: '<i class="ic ic-gamepad"></i>', creator: 'Plataforma', length: 'Duración (h)', code: 'EAN / UPC', published: 'Publicado' },
   };
   const typeBySlug = (slug) => Object.keys(TYPES).find((k) => TYPES[k].slug === slug);
   // Libros: el estado no se elige, sale de las fechas de lectura (salvo «abandonado»)
   const BOOK_STATES = {
-    notbegun: { label: 'Quiero leer', slug: 'quiero-leer', icon: '🔖' },
-    inprogress: { label: 'Leyendo', slug: 'leyendo', icon: '📖' },
-    completed: { label: 'Leído', slug: 'leido', icon: '✅' },
-    abandoned: { label: 'Abandonado', slug: 'abandonado', icon: '🚫' },
+    notbegun: { label: 'Pendiente', slug: 'quiero-leer', icon: '<i class="dot dot-notbegun"></i>' },
+    inprogress: { label: 'Leyendo', slug: 'leyendo', icon: '<i class="dot dot-inprogress"></i>' },
+    completed: { label: 'Leído', slug: 'leido', icon: '<i class="dot dot-completed"></i>' },
+    abandoned: { label: 'Abandonado', slug: 'abandonado', icon: '<i class="dot dot-abandoned"></i>' },
   };
   // Submenú lateral de cada grupo. En la librería las colecciones se sustituyen
   // por colecciones predefinidas, una por estado de lectura.
   const SECTIONS = {
-    catalogo: { label: 'Catálogo', icon: '▦' },
-    anadir: { label: 'Añadir ítems', icon: '＋' },
-    colecciones: { label: 'Colecciones', icon: '🗂' },
-    prestamos: { label: 'Préstamos', icon: '📤' },
-    panel: { label: 'Panel', icon: '📊' },
+    catalogo: { label: 'Catálogo', icon: '<i class="ic ic-grid"></i>' },
+    anadir: { label: 'Añadir ítems', icon: '<i class="ic ic-plus"></i>' },
+    colecciones: { label: 'Colecciones', icon: '<i class="ic ic-folders"></i>' },
+    prestamos: { label: 'Préstamos', icon: '<i class="ic ic-upload"></i>' },
+    panel: { label: 'Panel', icon: '<i class="ic ic-chart"></i>' },
   };
   const BOOK_SECTIONS = {
     catalogo: SECTIONS.catalogo,
     anadir: SECTIONS.anadir,
-    deseados: { label: 'Deseados', icon: '🪄', wish: true },
-    proximos: { label: 'Próximos lanzamientos', icon: '📅', upcoming: true },
+    deseados: { label: 'Deseados', icon: '<i class="ic ic-wand"></i>', wish: true },
+    proximos: { label: 'Próximos lanzamientos', icon: '<i class="ic ic-calendar"></i>', upcoming: true },
     ...Object.fromEntries(Object.entries(BOOK_STATES).map(([k, st]) => [st.slug, { label: st.label, icon: st.icon, status: k }])),
     prestamos: SECTIONS.prestamos,
     panel: SECTIONS.panel,
@@ -62,7 +62,7 @@
   const BOOK_SORTS = {
     title: 'Título',
     creators: 'Autor',
-    publishDate: 'Publicación original',
+    publishDate: 'Publicación',
     length: 'Nº de páginas',
     added: 'Fecha añadido',
     readEnd: 'Fin de lectura',
@@ -101,7 +101,7 @@
 
   // ---------------------------------------------------------------- tema claro / oscuro
   // «auto» sigue al sistema. index.html aplica el tema antes de pintar (sin destello).
-  const THEMES = { auto: ['🌗', 'Tema automático (según el sistema)'], claro: ['☀️', 'Tema claro'], oscuro: ['🌙', 'Tema oscuro'] };
+  const THEMES = { auto: ['<i class="ic ic-contrast"></i>', 'Tema automático (según el sistema)'], claro: ['<i class="ic ic-sun"></i>', 'Tema claro'], oscuro: ['<i class="ic ic-moon"></i>', 'Tema oscuro'] };
   const THEME_KEY = 'biblioteca-tema';
   const darkMq = matchMedia('(prefers-color-scheme: dark)');
   let themePref = 'auto';
@@ -111,7 +111,7 @@
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     $('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0e1319' : '#1f2a37');
     const b = $('#themeBtn');
-    b.textContent = THEMES[themePref][0];
+    b.innerHTML = THEMES[themePref][0];
     b.title = `${THEMES[themePref][1]} · pulsa para cambiar`;
     b.setAttribute('aria-label', b.title);
   }
@@ -248,7 +248,8 @@
   }
   let currentSection = '';
   let readPeriodNext = null; // periodo de lectura (AAAA o AAAA-MM) que pide el panel al ir a «Leído»
-  let fixedStatus = ''; // colección predefinida de la librería (Quiero leer, Leyendo…)
+  let fixedStatus = ''; // colección predefinida de la librería (Pendiente, Leyendo…)
+  let filtersOpen = false; // en el móvil, el panel de filtros se pliega tras el botón junto al buscador
   window.addEventListener('hashchange', () => { closeModal(); setNav(false); route(); });
 
   // Móvil: el menú lateral (Catálogo, Añadir, Deseados…) se abre con el botón ☰
@@ -266,12 +267,22 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#sidenav').classList.contains('open')) setNav(false); });
   window.matchMedia('(min-width: 901px)').addEventListener('change', (m) => { if (m.matches) setNav(false); });
 
+  // Contadores de las pestañas de arriba: ítems de cada grupo (sin los deseados)
+  function updateNavCounts() {
+    $$('.mainnav a').forEach((a) => {
+      let c = a.querySelector('.nav-count');
+      if (!c) { c = document.createElement('span'); c.className = 'nav-count'; a.append(c); }
+      c.textContent = groupItems(a.dataset.group).length;
+    });
+  }
+
   function renderSideNav(g, active) {
+    updateNavCounts();
     const nav = $('#sidenav');
     if (!g) {
-      nav.innerHTML = `<div class="side-title">⚙ Ajustes</div>
-        <a href="#/ajustes" class="${active === 'general' ? 'active' : ''}"><span class="side-icon">💾</span> Datos y copias</a>
-        <a href="#/ajustes/usuarios" class="${active === 'usuarios' ? 'active' : ''}"><span class="side-icon">👥</span> Usuarios de préstamo</a>`;
+      nav.innerHTML = `<div class="side-title"><i class="ic ic-settings"></i> Ajustes</div>
+        <a href="#/ajustes" class="${active === 'general' ? 'active' : ''}"><span class="side-icon"><i class="ic ic-save"></i></span> Datos y copias</a>
+        <a href="#/ajustes/usuarios" class="${active === 'usuarios' ? 'active' : ''}"><span class="side-icon"><i class="ic ic-users"></i></span> Usuarios de préstamo</a>`;
       return;
     }
     const items = groupItems(g);
@@ -355,6 +366,10 @@
     return norm(it[key]);
   }
 
+  // nombre del filtro de la barra de letras según el orden («Año: 2026», no «Letra: 2026»)
+  const letterLabel = (key) => (['added', 'publishDate', 'readStart', 'readEnd'].includes(key) ? 'Año'
+    : { rating: 'Valoración', status: 'Estado', length: 'Páginas' }[key] || 'Letra');
+  const SERIES_FILTER = { yes: 'Completas', no: 'Incompletas', unknown: 'Desconocidas' };
   function letterOf(it, key) {
     if (key === 'rating') return it.rating ? String(Math.floor(it.rating)) : '0';
     if (key === 'status') return statusLabel(it);
@@ -379,6 +394,7 @@
       (!isBook || !u.kind || kindOf(it) === u.kind) &&
       (!u.author || authorsOf(it).some((a) => norm(a) === norm(u.author))) &&
       (!u.readPeriod || String(it.readEnd || '').startsWith(u.readPeriod)) &&
+      (!isBook || u.view !== 'series' || !u.seriesState || (it.group && seriesStateOf(it) === u.seriesState)) &&
       matches(it, q));
     list.sort((a, b) => {
       const ka = sortKey(a, u.sort), kb = sortKey(b, u.sort);
@@ -399,7 +415,7 @@
     const names = statusNames(group());
     const cid = currentCollectionId();
     if (!cid && !isBook) {
-      root.innerHTML = `<div class="card empty"><div class="big">🗂️</div><h2>No tienes colecciones de ${T().plural.toLowerCase()}</h2>
+      root.innerHTML = `<div class="card empty"><div class="big"><i class="ic ic-folders"></i></div><h2>No tienes colecciones de ${T().plural.toLowerCase()}</h2>
         <p>Crea tu primera colección para empezar a catalogar.</p><a class="btn" href="${link('colecciones')}">Crear colección</a></div>`;
       return;
     }
@@ -415,6 +431,8 @@
     else letters = [...new Set(preLetter.map((it) => letterOf(it, u.sort)))];
     const present = new Set(preLetter.map((it) => letterOf(it, u.sort)));
 
+    const VIEWS = { cover: ['grid', 'Portadas'], list: ['list', 'Lista'], series: ['books', 'Series'], summary: isBook ? ['home', 'Mi librería'] : ['rows', 'Resumen'] };
+    const activeFilters = [u.status && !fixedStatus, u.readPeriod, u.author, isBook && u.kind, isBook && u.view === 'series' && u.seriesState, u.genre, u.tag, u.letter].filter(Boolean).length;
     root.innerHTML = `
       <div class="toolbar">
         <div class="search-wrap">
@@ -427,39 +445,37 @@
             <div class="muted">Usa comillas para frases: <code>title:"el nombre"</code></div>
           </div>
         </div>
+        <button class="filters-btn${activeFilters ? ' has' : ''}" id="filtersBtn" type="button" aria-controls="filtersPanel" aria-expanded="${filtersOpen}" title="Filtros y orden"><i class="ic ic-sliders"></i>${activeFilters ? `<span class="filters-n">${activeFilters}</span>` : ''}</button>
         ${isBook
-          ? `<div class="collection-title">${u.author ? `✍️ ${esc(u.author)}${fixedStatus ? ` · ${names[fixedStatus]}` : ''}` : fixedStatus ? `${BOOK_STATES[fixedStatus].icon} ${names[fixedStatus]}` : '📚 Todos los libros'}</div>`
+          ? `<div class="collection-title">${u.author ? `<i class="ic ic-pen"></i> ${esc(u.author)}${fixedStatus ? ` · ${names[fixedStatus]}` : ''}` : fixedStatus ? `${BOOK_STATES[fixedStatus].icon} ${names[fixedStatus]}` : `<i class="ic ic-${VIEWS[u.view]?.[0] || 'grid'}"></i> <span class="ct-text">${VIEWS[u.view]?.[1] || 'Portadas'}</span>`}</div>`
           : `<div class="collection-title" title="Cambiar de colección">
-          📁 <select id="collSel">${groupCollections().map((c) => `<option value="${c.id}" ${c.id === cid ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+          <i class="ic ic-folder"></i> <select id="collSel">${groupCollections().map((c) => `<option value="${c.id}" ${c.id === cid ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
         </div>`}
         <span class="count-badge" title="${copies} copias en total">${list.length} ítem${list.length === 1 ? '' : 's'}</span>
         <div class="seg" id="viewSeg">
-          ${(isBook ? ['cover', 'list', 'series', 'summary'] : ['cover', 'list', 'summary']).map((v) => `<button data-view="${v}" class="${u.view === v ? 'on' : ''}" ${v === 'summary' && isBook ? 'title="Solo los libros físicos"' : ''}>${{ cover: '▦ Portadas', list: '☰ Lista', summary: isBook ? '🏠 Mi librería' : '▤ Resumen', series: '📚 Series' }[v]}</button>`).join('')}
+          ${(isBook ? ['cover', 'list', 'series', 'summary'] : ['cover', 'list', 'summary']).map((v) => `<button data-view="${v}" class="${u.view === v ? 'on' : ''}" title="${{ cover: 'Portadas', list: 'Lista', summary: isBook ? 'Mi librería: solo los libros físicos' : 'Resumen', series: 'Series' }[v]}"><i class="ic ic-${VIEWS[v][0]}"></i><span class="lbl"> ${VIEWS[v][1]}</span></button>`).join('')}
         </div>
-        ${isBook && u.view === 'series' ? '<button class="btn small secondary" id="checkSeries" type="button" title="Compara tus series con Hardcover">✔ Comprobar series completas</button>' : ''}
-        ${u.view === 'list' ? `<div class="cols-wrap"><button class="btn small secondary" id="colsBtn" type="button">☷ Columnas ▾</button>
+      </div>
+      ${u.view === 'list' || (isBook && u.view === 'series') ? `<div class="toolbar-extra">
+        ${isBook && u.view === 'series' ? '<button class="btn small secondary" id="checkSeries" type="button" title="Compara tus series con Hardcover"><i class="ic ic-check"></i> Comprobar series completas</button>' : ''}
+        ${u.view === 'list' ? `<div class="cols-wrap"><button class="btn small secondary" id="colsBtn" type="button"><i class="ic ic-columns"></i> Columnas ▾</button>
           <div class="cols-menu" id="colsMenu" hidden>
             <div class="muted" style="font-size:12px;margin-bottom:6px">Siempre: Título, ${esc(T().creator)}, Fecha añadido, Estado y Géneros</div>
             ${listColumns().filter((c) => c.opt).map((c) => `<label><input type="checkbox" data-col="${c.id}" ${c.show ? 'checked' : ''}> ${c.optLabel || c.label}</label>`).join('')}
           </div></div>` : ''}
+      </div>` : ''}
+      <div class="filters-panel${filtersOpen ? ' open' : ''}" id="filtersPanel">
+      <div class="filters-row">
         <div class="sort">
           <span class="muted">Ordenar:</span> <select id="sortSel">${Object.entries(sorts).map(([k, v]) => `<option value="${k}" ${u.sort === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
           <button class="icon-btn" id="sortDir" title="Invertir orden">${u.dir === 1 ? '↑' : '↓'}</button>
         </div>
-      </div>
-      <div class="filters-row">
         ${fixedStatus ? '' : `<select id="fStatus"><option value="">Todos los estados</option>${Object.entries(names).map(([k, v]) => `<option value="${k}" ${u.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`}
         ${isBook ? `<select id="fKind"><option value="">Todos los tipos</option>${Object.entries(BOOK_KINDS).map(([k, v]) => `<option value="${k}" ${u.kind === k ? 'selected' : ''}>${v}</option>`).join('')}</select>` : ''}
+        ${isBook && u.view === 'series' ? `<select id="fSeries"><option value="">Todas las series</option>${Object.entries(SERIES_FILTER).map(([k, v]) => `<option value="${k}" ${u.seriesState === k ? 'selected' : ''}>${v}</option>`).join('')}</select>` : ''}
         <select id="fGenre"><option value="">Todos los géneros</option>${allGenres.map((t) => `<option ${u.genre === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
         ${allTags.length || u.tag ? `<select id="fTag"><option value="">Todas las etiquetas</option>${allTags.map((t) => `<option ${u.tag === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : ''}
         ${isBook ? '' : `<label class="muted" style="font-size:13px;display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="allColl" ${u.allCollections ? 'checked' : ''}> Buscar en todas las colecciones</label>`}
-        ${u.status && !fixedStatus ? `<span class="chip">${names[u.status]}<button data-clear="status">×</button></span>` : ''}
-        ${u.readPeriod ? `<span class="chip">Leídos en ${esc(periodLabel(u.readPeriod))}<button data-clear="readPeriod" title="Quitar filtro">×</button></span>` : ''}
-        ${u.author ? `<span class="chip">${esc(T().creator.replace('/es', ''))}: ${esc(u.author)}<button data-clear="author" title="Quitar filtro">×</button></span>` : ''}
-        ${isBook && u.kind ? `<span class="chip">Tipo: ${BOOK_KINDS[u.kind]}<button data-clear="kind">×</button></span>` : ''}
-        ${u.genre ? `<span class="chip">Género: ${esc(u.genre)}<button data-clear="genre">×</button></span>` : ''}
-        ${u.tag ? `<span class="chip">#${esc(u.tag)}<button data-clear="tag">×</button></span>` : ''}
-        ${u.letter ? `<span class="chip">Letra: ${esc(u.letter)}<button data-clear="letter">×</button></span>` : ''}
         <span style="flex:1"></span>
         <a class="btn small" href="${link('anadir')}">+ Añadir ${T().plural.toLowerCase()}</a>
       </div>
@@ -467,9 +483,25 @@
         <button data-letter="" class="${!u.letter ? 'on' : ''}">Todo</button>
         ${letters.map((l) => `<button data-letter="${esc(l)}" class="${u.letter === l ? 'on' : ''}" ${present.has(l) ? '' : 'disabled'}>${esc(l)}</button>`).join('')}
       </div>
+      </div>
+      ${activeFilters ? `<div class="chips-row">
+        ${u.status && !fixedStatus ? `<span class="chip">${names[u.status]}<button data-clear="status">×</button></span>` : ''}
+        ${u.readPeriod ? `<span class="chip">Leídos en ${esc(periodLabel(u.readPeriod))}<button data-clear="readPeriod" title="Quitar filtro">×</button></span>` : ''}
+        ${u.author ? `<span class="chip">${esc(T().creator.replace('/es', ''))}: ${esc(u.author)}<button data-clear="author" title="Quitar filtro">×</button></span>` : ''}
+        ${isBook && u.kind ? `<span class="chip">Tipo: ${BOOK_KINDS[u.kind]}<button data-clear="kind">×</button></span>` : ''}
+        ${isBook && u.view === 'series' && u.seriesState ? `<span class="chip">Series: ${SERIES_FILTER[u.seriesState].toLowerCase()}<button data-clear="seriesState">×</button></span>` : ''}
+        ${u.genre ? `<span class="chip">Género: ${esc(u.genre)}<button data-clear="genre">×</button></span>` : ''}
+        ${u.tag ? `<span class="chip">#${esc(u.tag)}<button data-clear="tag">×</button></span>` : ''}
+        ${u.letter ? `<span class="chip">${letterLabel(u.sort)}: ${esc(u.letter)}<button data-clear="letter">×</button></span>` : ''}
+      </div>` : ''}
       <div id="items">${itemsHtml(list)}</div>`;
 
     // eventos
+    $('#filtersBtn', root).onclick = (e) => {
+      filtersOpen = !filtersOpen;
+      $('#filtersPanel', root).classList.toggle('open', filtersOpen);
+      e.currentTarget.setAttribute('aria-expanded', String(filtersOpen));
+    };
     const q = $('#q', root), help = $('#searchHelp', root);
     let t;
     q.addEventListener('focus', () => (help.hidden = false));
@@ -491,6 +523,7 @@
     if ($('#fTag', root)) $('#fTag', root).onchange = (e) => set('tag', e.target.value);
     $('#fGenre', root).onchange = (e) => set('genre', e.target.value);
     if ($('#fKind', root)) $('#fKind', root).onchange = (e) => set('kind', e.target.value);
+    if ($('#fSeries', root)) $('#fSeries', root).onchange = (e) => set('seriesState', e.target.value);
     if ($('#allColl', root)) $('#allColl', root).onchange = (e) => set('allCollections', e.target.checked);
     $$('#viewSeg button', root).forEach((b) => (b.onclick = () => set('view', b.dataset.view)));
     if ($('#checkSeries', root)) $('#checkSeries', root).onclick = () => openSeriesCheck(root);
@@ -511,24 +544,25 @@
       const tog = e.target.closest('#items [data-series-toggle]');
       if (tog) {
         const it = item(tog.dataset.seriesToggle);
-        await api('PUT', `/items/${it.id}`, { seriesComplete: !it.seriesComplete });
+        const next = SERIES_STATE[SERIES_STATE[seriesStateOf(it)].next];
+        await api('PUT', `/items/${it.id}`, { seriesComplete: next.value });
         await reload();
-        toast(`Serie «${it.group}» marcada como ${it.seriesComplete ? 'incompleta' : 'completa'}`);
+        toast(`Serie «${it.group}» marcada como ${next.label.toLowerCase()}`);
         renderLibrary(root);
         return;
       }
       const el = e.target.closest('#items [data-item]');
-      if (el) openItem(el.dataset.item);
+      if (el) openItem(el.dataset.item, idsIn($('#items', root)));
     };
   }
 
   function itemsHtml(list) {
     if (!list.length) {
       if (group() === 'book' && ui().view === 'summary') {
-        return `<div class="empty"><div class="big">🏠</div><h2>No hay libros físicos que mostrar</h2>
+        return `<div class="empty"><div class="big"><i class="ic ic-home"></i></div><h2>No hay libros físicos que mostrar</h2>
           <p>«Mi librería» solo muestra los libros marcados como <b>físicos</b>. Márcalos en su ficha con <b>Editar → Libro físico</b>.</p></div>`;
       }
-      return `<div class="empty"><div class="big">📭</div><h2>No hay ítems que mostrar</h2>
+      return `<div class="empty"><div class="big"><i class="ic ic-inbox"></i></div><h2>No hay ítems que mostrar</h2>
         <p>Prueba a cambiar los filtros o <a href="${link('anadir')}">añade ${T().plural.toLowerCase()}</a> a esta colección.</p></div>`;
     }
     const v = ui().view;
@@ -577,20 +611,36 @@
       .map((c) => ({ ...c, label: typeof c.label === 'function' ? c.label() : c.label, show: !c.opt || chosen.includes(c.id) }));
   }
 
+  // Píldora de estado de las portadas: icono y color según el estado (Deseado si aún no se tiene)
+  const STATUS_ICON = { completed: 'check-circle', inprogress: 'book-open', notbegun: 'clock', abandoned: 'ban' };
+  const statusPill = (it) => isOwned(it)
+    ? `<span class="pill pill-${it.status}"><i class="ic ic-${STATUS_ICON[it.status] || 'clock'}"></i> ${esc(statusLabel(it) || '')}</span>`
+    : '<span class="pill pill-wish"><i class="ic ic-wand"></i> Deseado</span>';
+  const ratingLine = (it) => (it.rating ? `<div class="cover-rating"><span class="star">★</span> ${String(it.rating).replace('.', ',')}</div>` : '');
+
   const coverItemHtml = (it, extra = '') => `<div class="cover-item" data-item="${it.id}">
       ${coverHtml(it, extra + (it.type === 'book' && kindOf(it) !== 'novel' ? `<span class="kind-flag k-${kindOf(it)}">${BOOK_KINDS[kindOf(it)]}</span>` : ''))}
       <div class="cover-title">${esc(it.title)}</div>
-      <div class="cover-sub">${authorLinks(it)}</div></div>`;
+      <div class="cover-sub">${authorLinks(it)}</div>
+      ${ratingLine(it)}
+      <div class="cover-meta">${statusPill(it)}</div></div>`;
 
-  const formatTag = (it) => (it.physical ? '<span class="ftag physical">📕 Físico</span>' : '<span class="ftag digital">📱 Digital</span>');
+  const formatTag = (it) => (it.physical ? '<span class="ftag physical"><i class="ic ic-book"></i> Físico</span>' : '<span class="ftag digital"><i class="ic ic-phone"></i> Digital</span>');
 
   // Etiqueta de serie: completa (verde), incompleta (rojo) o standalone (azul)
+  // «Serie completa»: true, false o null (sin datos). Al pulsar la etiqueta: desconocido → completa → incompleta → desconocido
+  const SERIES_STATE = {
+    yes: { label: 'Completa', cls: 'complete', value: true, next: 'no' },
+    no: { label: 'Incompleta', cls: 'incomplete', value: false, next: 'unknown' },
+    unknown: { label: 'Desconocido', cls: 'unknown', value: null, next: 'yes' },
+  };
+  const seriesStateOf = (it) => (it.seriesComplete == null ? 'unknown' : it.seriesComplete ? 'yes' : 'no');
   function seriesTag(it, { toggle = false } = {}) {
     if (!it.group) return '<span class="stag standalone">Standalone</span>';
-    const label = it.seriesComplete ? 'Completa' : 'Incompleta';
+    const st = SERIES_STATE[seriesStateOf(it)];
     return toggle
-      ? `<button class="stag ${it.seriesComplete ? 'complete' : 'incomplete'}" data-series-toggle="${it.id}" title="Pulsa para marcarla como ${it.seriesComplete ? 'incompleta' : 'completa'}">${label}</button>`
-      : `<span class="stag ${it.seriesComplete ? 'complete' : 'incomplete'}">${label}</span>`;
+      ? `<button class="stag ${st.cls}" data-series-toggle="${it.id}" title="Pulsa para marcarla como ${SERIES_STATE[st.next].label.toLowerCase()}">${st.label}</button>`
+      : `<span class="stag ${st.cls}">${st.label}</span>`;
   }
 
   // Número de orden dentro de la serie al principio del título: «1-Trono de cristal», «2.5 - …»
@@ -712,62 +762,119 @@
       })();
     });
   }
-  const scanBtnHtml = (id) => `<button type="button" class="btn secondary scan-btn" id="${id}" title="Escanear con la cámara" aria-label="Escanear código de barras con la cámara">📷</button>`;
+  const scanBtnHtml = (id) => `<button type="button" class="btn secondary scan-btn" id="${id}" title="Escanear con la cámara" aria-label="Escanear código de barras con la cámara"><i class="ic ic-camera"></i></button>`;
 
   // ---------------------------------------------------------------- modal
   function openModal(html) {
+    detailId = null;
     $('#modalBody').innerHTML = html;
+    $('#modalBody').scrollTop = 0;
     $('#modal').hidden = false;
+    document.body.classList.add('modal-open');   // la página de detrás no se desplaza
   }
-  function closeModal() { $('#modal').hidden = true; $('#modalBody').innerHTML = ''; }
+  function closeModal() { detailId = null; $('#modal').hidden = true; $('#modalBody').innerHTML = ''; document.body.classList.remove('modal-open'); }
   $('#modalClose').onclick = closeModal;
   $('#modal').addEventListener('mousedown', (e) => { if (e.target.id === 'modal') closeModal(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#modal').hidden) closeModal(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('#modal').hidden) closeModal();
+    // en la ficha, ← y → pasan al anterior y al siguiente de la lista
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && detailId && !e.target.closest('input, select, textarea, dialog')) stepItem(e.key === 'ArrowRight' ? 1 : -1);
+  });
+
+  // Ficha: deslizar a la izquierda o a la derecha pasa al siguiente o al anterior de la lista desde la que se abrió
+  let detailId = null, navList = [];
+  const idsIn = (scope) => (scope ? [...new Set([...scope.querySelectorAll('[data-item]')].map((el) => el.dataset.item))] : []);
+  function stepItem(dir) {
+    const ids = navList.filter((id) => item(id));
+    const i = ids.indexOf(detailId);
+    const next = i < 0 ? null : ids[i + dir];
+    const body = $('#modalBody');
+    if (!next) {   // primero o último: un pequeño rebote
+      body.classList.remove('swipe-edge'); void body.offsetWidth; body.classList.add('swipe-edge');
+      return;
+    }
+    openItem(next);
+    body.classList.remove('swipe-next', 'swipe-prev', 'swipe-edge'); void body.offsetWidth;
+    body.classList.add(dir > 0 ? 'swipe-next' : 'swipe-prev');
+  }
+  (() => {
+    let x0 = null, y0 = 0, t0 = 0;
+    const m = $('#modal');
+    m.addEventListener('touchstart', (e) => {
+      const t = e.touches[0];
+      x0 = e.touches.length === 1 && detailId && !e.target.closest('input, select, textarea, dialog, .detail-actions') ? t.clientX : null;
+      y0 = t.clientY; t0 = Date.now();
+    }, { passive: true });
+    m.addEventListener('touchend', (e) => {
+      if (x0 === null) return;
+      const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0;
+      x0 = null;
+      if (Math.abs(dx) > 60 && Math.abs(dx) > 1.8 * Math.abs(dy) && Date.now() - t0 < 800) stepItem(dx < 0 ? 1 : -1);
+    }, { passive: true });
+  })();
 
   // ---------------------------------------------------------------- ficha de ítem
-  function openItem(id) {
+  function openItem(id, list) {
     const it = item(id);
     if (!it) return;
-    const IT = TYPES[it.type];
+    if (list) navList = list;
+    else if (!navList.includes(id)) navList = [id];
+    const IT = TYPES[it.type], isBookItem = it.type === 'book';
     const loan = activeLoan(it.id);
     const row = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : '';
     openModal(`
       <div class="detail">
-        <div>${coverHtml(it)}</div>
+        <div class="detail-head">
+          ${coverHtml(it)}
+          <div class="detail-head-info">
+            <h2>${esc(it.title)}</h2>
+            <div class="detail-authors">${authorLinks(it)}</div>
+            <div class="detail-state">${statusPill(it)}${isOwned(it) ? '' : ` ${priorityTag(it)}`}${it.rating ? ` <span class="stars">${stars(it.rating)}</span>` : ''}</div>
+            ${isBookItem ? `<div class="detail-series"><i class="dot dot-series-${it.group ? SERIES_STATE[seriesStateOf(it)].cls : 'standalone'}" title="${it.group ? 'Serie ' + SERIES_STATE[seriesStateOf(it)].label.toLowerCase() : 'Standalone'}"></i>
+              ${it.group ? `<button type="button" class="link-btn" data-act="series" title="Ver toda la serie">${esc(it.group)}${it.seriesOrder !== '' ? ` · nº ${esc(it.seriesOrder)}` : ''}</button>` : '<span class="muted">Standalone</span>'}</div>` : ''}
+            ${isBookItem ? ((it.genres || []).length ? `<div class="detail-genres">${it.genres.slice(0, 5).map((t) => `<span class="tag genre">${esc(t)}</span>`).join('')}${it.genres.length > 5 ? `<span class="muted">+${it.genres.length - 5}</span>` : ''}</div>` : '')
+              : `<div class="muted detail-where">${IT.icon} ${IT.label} · ${esc(collection(it.collectionId)?.name)}</div>`}
+          </div>
+        </div>
         <div>
-          <span class="muted">${IT.icon} ${IT.label} · ${esc(collection(it.collectionId)?.name)}</span>
-          <h2>${esc(it.title)}</h2>
-          <div style="font-size:16px">${authorLinks(it)}</div>
-          <div style="margin-top:10px">${isOwned(it) ? `<span class="status status-${it.status}">${statusLabel(it)}</span>` : `<span class="status wish">🪄 Deseado</span> ${priorityTag(it)}`} <span class="stars" style="font-size:18px">${stars(it.rating)}</span></div>
-          ${loan ? `<p style="background:var(--amber-bg);padding:10px;border-radius:6px;margin:12px 0 0">📤 Prestado a <b>${esc(borrowerName(loan))}</b> · devolver antes del ${fmtDate(loan.due)}</p>` : ''}
+          ${loan ? `<p style="background:var(--amber-bg);padding:10px;border-radius:6px;margin:12px 0 0"><i class="ic ic-upload"></i> Prestado a <b>${esc(borrowerName(loan))}</b> · devolver antes del ${fmtDate(loan.due)}</p>` : ''}
           <dl>
             ${isOwned(it) ? '' : row('Precio', fmtPrice(it.price)) + row('Fecha de salida', it.releaseDate && fmtDate(it.releaseDate) + (it.releaseDate > today() ? ' <span class="muted">(próximamente)</span>' : ''))}
             ${row(IT.code, esc(it.isbn))}
             ${row('Editorial', esc(it.publisher))}
             ${row(IT.published, esc(fmtPub(it.publishDate)))}
             ${row(IT.length, esc(it.length))}
-            ${it.type === 'book' ? `<dt>Serie</dt><dd>${esc(it.group || it.title)}${it.group && it.seriesOrder !== '' ? ` · nº ${esc(it.seriesOrder)}` : ''} ${seriesTag(it)}</dd>` : row('Serie / grupo', esc(it.group))}
+            ${it.type === 'book' ? '' : row('Serie / grupo', esc(it.group))}
             ${it.type === 'book' ? row('Tipo', kindTag(it)) + (isOwned(it) ? row('Formato', formatTag(it)) : '') + row('Inicio de lectura', it.readStart && fmtDate(it.readStart)) + row('Fin de lectura', it.readEnd && fmtDate(it.readEnd)) : ''}
-            ${row('Copias', esc(it.copies))}
             ${row('Añadido', fmtDate(it.added))}
-            ${row('Géneros', (it.genres || []).map((t) => `<span class="tag genre">${esc(t)}</span>`).join(' '))}
+            ${row('Copias', esc(it.copies))}
+            ${isBookItem ? '' : row('Géneros', (it.genres || []).map((t) => `<span class="tag genre">${esc(t)}</span>`).join(' '))}
             ${row('Etiquetas', it.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join(' '))}
             ${row('Notas', esc(it.notes))}
           </dl>
-          ${it.description ? `<p style="line-height:1.55">${esc(it.description)}</p>` : ''}
-          <div class="detail-actions">
-            ${isOwned(it) ? '' : '<button class="btn" data-act="own">✅ Ya lo tengo</button>'}
-            <button class="btn ${isOwned(it) ? '' : 'secondary'}" data-act="edit">✏️ Editar</button>
-            ${it.type === 'book' || it.type === 'boardgame' ? '<button class="btn secondary" data-act="meta">🔎 Completar metadatos</button>' : ''}
-            ${!isOwned(it) ? '' : loan ? '<button class="btn secondary" data-act="return">📥 Registrar devolución</button>'
-              : it.type === 'book' && !it.physical ? '<button class="btn secondary" disabled title="Solo se prestan libros físicos">📤 Prestar</button>'
-              : '<button class="btn secondary" data-act="lend">📤 Prestar</button>'}
-            <button class="btn danger" data-act="delete">🗑 Eliminar</button>
+          ${it.description ? `<div class="desc"><p class="desc-text clamp" id="descText">${esc(it.description)}</p><button type="button" class="link-btn desc-toggle" id="descToggle" data-act="desc" hidden>Ver descripción completa</button></div>` : ''}
+          <div class="detail-actions tiles">
+            ${isOwned(it) ? '' : '<button class="btn" data-act="own" title="Ya lo tengo: pasa a tu biblioteca"><i class="ic ic-check-circle"></i>Lo tengo</button>'}
+            <button class="btn ${isOwned(it) ? '' : 'secondary'}" data-act="edit" title="Editar"><i class="ic ic-pencil"></i>Editar</button>
+            ${it.type === 'book' || it.type === 'boardgame' ? '<button class="btn secondary" data-act="meta" title="Completar metadatos"><i class="ic ic-search"></i>Metadatos</button>' : ''}
+            ${!isOwned(it) ? '' : loan ? '<button class="btn secondary" data-act="return" title="Registrar devolución"><i class="ic ic-download"></i>Devuelto</button>'
+              : it.type === 'book' && !it.physical ? '<button class="btn secondary" disabled title="Solo se prestan libros físicos"><i class="ic ic-upload"></i>Prestar</button>'
+              : '<button class="btn secondary" data-act="lend" title="Prestar"><i class="ic ic-upload"></i>Prestar</button>'}
+            <button class="btn danger" data-act="delete" title="Eliminar"><i class="ic ic-trash"></i>Eliminar</button>
           </div>
         </div>
       </div>`);
+    detailId = it.id;
+    // el botón de la descripción solo aparece si el texto pasa de cinco líneas
+    const desc = $('#descText');
+    if (desc && desc.scrollHeight > desc.clientHeight + 2) $('#descToggle').hidden = false;
     $('#modalBody').onclick = async (e) => {
       const act = e.target.closest('[data-act]')?.dataset.act;
+      if (act === 'desc') {
+        const open = desc.classList.toggle('clamp') === false;
+        $('#descToggle').textContent = open ? 'Ver menos' : 'Ver descripción completa';
+      }
+      if (act === 'series') openSeries(it.group, it.id);
       if (act === 'edit') openEditor(it);
       if (act === 'meta') openMetadata(it.id);
       if (act === 'own') markOwned(it.id);
@@ -785,8 +892,30 @@
     };
   }
 
+  // Toda la serie de un libro, en orden; al pulsar una portada se abre su ficha
+  function openSeries(name, fromId) {
+    const key = seriesKeyOf(name);
+    const books = state.items.filter((x) => x.type === 'book' && x.group && seriesKeyOf(x.group) === key)
+      .sort((a, b) => (seriesIndex(a) ?? 1e9) - (seriesIndex(b) ?? 1e9) || a.title.localeCompare(b.title, 'es'));
+    const first = books[0] || {};
+    const read = books.filter((b) => isOwned(b) && b.status === 'completed').length;
+    openModal(`
+      ${fromId ? '<button type="button" class="link-btn series-back" data-back>← Volver a la ficha</button>' : ''}
+      <div class="series-head">
+        <h2><i class="ic ic-books"></i> ${esc(first.group || name)}</h2>
+        <div class="muted">${books.length} libro${books.length === 1 ? '' : 's'} · ${read} leído${read === 1 ? '' : 's'} ${seriesTag(first)}</div>
+      </div>
+      <div class="covers series-covers">${books.map((b) => coverItemHtml(b, b.seriesOrder !== '' && b.seriesOrder != null ? `<span class="order-flag">#${esc(b.seriesOrder)}</span>` : '')).join('')}</div>`);
+    $('#modalBody').onclick = (e) => {
+      if (e.target.closest('[data-back]')) return openItem(fromId);
+      if (e.target.closest('.author-link')) return;
+      const card = e.target.closest('[data-item]');
+      if (card) openItem(card.dataset.item, idsIn($('#modalBody')));
+    };
+  }
+
   function openEditor(it, { isNew = false, onSave } = {}) {
-    it = it || { id: uid(), collectionId: currentCollectionId(), type: group(), title: '', creators: '', isbn: '', publisher: '', publishDate: '', length: '', description: '', cover: '', tags: [], status: 'notbegun', rating: 0, notes: '', copies: 1, group: '', added: today(), readStart: '', readEnd: '', seriesComplete: false, physical: false, seriesOrder: '', genres: [], bookKind: group() === 'book' ? addKind : '', owned: true, wishPriority: '', price: '', releaseDate: '' };
+    it = it || { id: uid(), collectionId: currentCollectionId(), type: group(), title: '', creators: '', isbn: '', publisher: '', publishDate: '', length: '', description: '', cover: '', tags: [], status: 'notbegun', rating: 0, notes: '', copies: 1, group: '', added: today(), readStart: '', readEnd: '', seriesComplete: null, physical: false, seriesOrder: '', genres: [], bookKind: group() === 'book' ? addKind : '', owned: true, wishPriority: '', price: '', releaseDate: '' };
     let rating = it.rating || 0;
     const isBook = it.type === 'book';
     // series ya existentes: sugerencias y valor de «serie completa»
@@ -795,7 +924,7 @@
     const bookFields = `
         <input type="hidden" name="collectionId" value="${esc(it.collectionId)}">
         <div class="wish-box">
-          <label class="switch"><input type="checkbox" name="wish" ${isOwned(it) ? '' : 'checked'}><i></i><b>🪄 Deseado (aún no lo tengo)</b></label>
+          <label class="switch"><input type="checkbox" name="wish" ${isOwned(it) ? '' : 'checked'}><i></i><b><i class="ic ic-wand"></i> Deseado (aún no lo tengo)</b></label>
           <div class="grid-3" id="wishFields" ${isOwned(it) ? 'hidden' : ''}>
             <label class="field"><span>Prioridad</span><select class="input" name="wishPriority"><option value="">—</option>${Object.entries(WISH_PRIORITIES).map(([k, v]) => `<option value="${k}" ${it.wishPriority === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
             <label class="field"><span>Precio (€)</span><input class="input" name="price" inputmode="decimal" value="${esc(it.price ? String(it.price).replace('.', ',') : '')}" placeholder="p. ej. 18,95"></label>
@@ -807,7 +936,7 @@
             <datalist id="seriesNames">${[...seriesOf.values()].map((x) => `<option value="${esc(x.group)}">`).join('')}</datalist></label>
           <label class="field"><span>Nº en la serie</span><input class="input" name="seriesOrder" value="${esc(it.seriesOrder ?? '')}" inputmode="decimal" maxlength="7" placeholder="p. ej. 1, 0.5, 8.5" ${it.group ? '' : 'disabled'}>
             <small class="muted" id="orderHint" style="display:block;margin-top:4px">${it.group ? 'Orden dentro de la serie: hasta 3 cifras enteras y 3 decimales.' : 'Pon primero el nombre de la serie.'}</small></label>
-          <div class="field"><span class="field-lbl">Serie completa</span><label class="switch"><input type="checkbox" name="seriesComplete" ${it.seriesComplete ? 'checked' : ''}><i></i><b>${it.seriesComplete ? 'Sí' : 'No'}</b></label></div>
+          <label class="field"><span>Serie completa</span><select class="input" name="seriesComplete">${Object.entries({ unknown: 'Desconocido', yes: 'Sí', no: 'No' }).map(([k, v]) => `<option value="${k}" ${seriesStateOf(it) === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
           <div class="field"><span class="field-lbl">Libro físico</span><label class="switch"><input type="checkbox" name="physical" ${it.physical ? 'checked' : ''}><i></i><b>${it.physical ? 'Sí' : 'No'}</b></label>
             <small class="muted" style="display:block;margin-top:4px">No = digital. Solo se prestan los físicos.</small></div>
           <label class="field"><span>Tipo de libro</span><select class="input" name="bookKind">${Object.entries(BOOK_KINDS).map(([k, v]) => `<option value="${k}" ${kindOf(it) === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
@@ -823,8 +952,8 @@
             <div class="cover-prev" id="coverPrev"></div>
             <div class="cover-side">
               <div class="cover-btns">
-                <label class="btn small secondary">🖼 Subir imagen<input type="file" accept="image/*" id="coverFile" hidden></label>
-                <label class="btn small secondary cam-only">📷 Hacer foto<input type="file" accept="image/*" capture="environment" id="coverCam" hidden></label>
+                <label class="btn small secondary"><i class="ic ic-image"></i> Subir imagen<input type="file" accept="image/*" id="coverFile" hidden></label>
+                <label class="btn small secondary cam-only"><i class="ic ic-camera"></i> Hacer foto<input type="file" accept="image/*" capture="environment" id="coverCam" hidden></label>
                 <button type="button" class="btn small secondary" id="coverClear">Quitar</button>
               </div>
               <input class="input" name="cover" value="${esc(it.cover)}" placeholder="o pega la dirección de una imagen${it.type === 'book' ? ' (vacío: Open Library por ISBN)' : ''}">
@@ -853,7 +982,7 @@
       </form>
       <dialog class="rate-dlg" id="rateDlg">
         <form method="dialog" id="rateForm">
-          <h3>⭐ Valoración y notas</h3>
+          <h3><i class="ic ic-star"></i> Valoración y notas</h3>
           <div class="field"><span class="field-lbl">Valoración</span>
             <div class="rate-row"><span class="rating-input big" id="ratingInput">${[1, 2, 3, 4, 5].map((n) => `<span data-n="${n}" role="button" aria-label="${n} estrellas">★</span>`).join('')}</span>
               <span class="muted" id="ratingText"></span> <button type="button" class="icon-btn muted" id="ratingClear">borrar</button></div>
@@ -873,8 +1002,8 @@
     let draft = rating;
     const summary = () => {
       const has = rating || f.notes.value.trim();
-      $('#rateBtn').textContent = has ? '⭐ Editar valoración y notas' : '⭐ Añadir valoración y notas';
-      $('#rateInfo').innerHTML = [rating ? `<span class="stars">${stars(rating)}</span>` : '', f.notes.value.trim() ? '📝 con notas' : ''].filter(Boolean).join(' · ');
+      $('#rateBtn').innerHTML = has ? '<i class="ic ic-star"></i> Editar valoración y notas' : '<i class="ic ic-star"></i> Añadir valoración y notas';
+      $('#rateInfo').innerHTML = [rating ? `<span class="stars">${stars(rating)}</span>` : '', f.notes.value.trim() ? '<i class="ic ic-notes"></i> con notas' : ''].filter(Boolean).join(' · ');
     };
     const paint = () => {
       $$('#ratingInput span').forEach((s) => {
@@ -900,7 +1029,7 @@
       };
       hint();
       f.wish.addEventListener('change', () => { $('#wishFields').hidden = !f.wish.checked; });
-      [f.readStart, f.readEnd, f.abandoned, f.seriesComplete, f.physical, f.wish].forEach((el) => el.addEventListener('change', hint));
+      [f.readStart, f.readEnd, f.abandoned, f.physical, f.wish].forEach((el) => el.addEventListener('change', hint));
       // «Nº en la serie»: solo con serie; se valida mientras se escribe
       const checkOrder = () => {
         const hasSeries = !!f.group.value.trim();
@@ -913,7 +1042,7 @@
       f.seriesOrder.addEventListener('input', checkOrder);
       f.group.addEventListener('input', checkOrder);
       // al elegir una serie existente se toma su valor de «serie completa»
-      f.group.addEventListener('change', () => { const x = seriesOf.get(seriesKeyOf(f.group.value)); if (x) { f.seriesComplete.checked = x.seriesComplete; hint(); } });
+      f.group.addEventListener('change', () => { const x = seriesOf.get(seriesKeyOf(f.group.value)); if (x) f.seriesComplete.value = seriesStateOf(x); });
     }
     genreAutocomplete(f.genres, it.type);
     // Portada: subir una imagen o hacer una foto (se reduce en el navegador y se guarda en el servidor)
@@ -953,7 +1082,7 @@
       if (isBook) {
         if (d.readStart && d.readEnd && d.readEnd < d.readStart) { toast('El fin de lectura no puede ser anterior al inicio'); return; }
         d.status = f.abandoned.checked ? 'abandoned' : 'notbegun'; // el resto lo calcula el servidor
-        d.seriesComplete = f.seriesComplete.checked;
+        d.seriesComplete = SERIES_STATE[f.seriesComplete.value].value;
         d.physical = f.physical.checked;
         d.owned = !f.wish.checked;
         if (d.owned) { d.wishPriority = ''; d.releaseDate = ''; }
@@ -1128,16 +1257,16 @@
       <h1>Añadir ${T().plural.toLowerCase()}</h1>
       <div class="card">
         <div class="tabs">
-          ${[['search', group() === 'book' ? '🔍 Buscar' : '🔍 Código de barras'], ['manual', '✏️ Entrada manual'], ['csv', '📄 Importar CSV']].map(([k, l]) => `<button data-tab="${k}" class="${addTab === k ? 'on' : ''}">${l}</button>`).join('')}
+          ${[['search', group() === 'book' ? '<i class="ic ic-search"></i> Buscar' : '<i class="ic ic-search"></i> Código de barras'], ['manual', '<i class="ic ic-pencil"></i> Entrada manual'], ['csv', '<i class="ic ic-file"></i> Importar CSV']].map(([k, l]) => `<button data-tab="${k}" class="${addTab === k ? 'on' : ''}">${l}</button>`).join('')}
         </div>
         ${group() === 'book' ? `<input type="hidden" id="addColl" value="${esc(cid)}">
           <div class="add-format">
-            <label class="switch"><input type="checkbox" id="addPhysical" ${addPhysical ? 'checked' : ''}><i></i><b>📕 Libro físico</b></label>
+            <label class="switch"><input type="checkbox" id="addPhysical" ${addPhysical ? 'checked' : ''}><i></i><b><i class="ic ic-book"></i> Libro físico</b></label>
             <span class="muted" id="addPhysicalHint">${addPhysical ? 'Los libros que añadas se marcarán como <b>físicos</b>.' : 'Desactivado: los libros que añadas serán <b>digitales</b>.'}</span>
-            <label class="switch add-wish"><input type="checkbox" id="addWish" ${addWish ? 'checked' : ''}><i></i><b>🪄 Añadir a Deseados</b></label>
+            <label class="switch add-wish"><input type="checkbox" id="addWish" ${addWish ? 'checked' : ''}><i></i><b><i class="ic ic-wand"></i> Añadir a Deseados</b></label>
             <span class="add-kind"><b>Tipo:</b> <select id="addKind">${Object.entries(BOOK_KINDS).map(([k, v]) => `<option value="${k}" ${addKind === k ? 'selected' : ''}>${v}</option>`).join('')}</select></span>
           </div>
-          <p class="muted" style="margin-top:0">${addWish ? 'Los libros que añadas irán a <b>🪄 Deseados</b>, no a tu biblioteca.' : 'Los libros nuevos van a <b>🔖 Quiero leer</b>. Al poner las fechas de lectura pasan a Leyendo o Leído.'}</p>` : `<div style="max-width:320px">
+          <p class="muted" style="margin-top:0">${addWish ? 'Los libros que añadas irán a <b><i class="ic ic-wand"></i> Deseados</b>, no a tu biblioteca.' : 'Los libros nuevos van a <b><i class="dot dot-notbegun"></i> Pendiente</b>. Al poner las fechas de lectura pasan a Leyendo o Leído.'}</p>` : `<div style="max-width:320px">
           <label class="field"><span>Colección destino</span><select class="input" id="addColl">${groupCollections().map((c) => `<option value="${c.id}" ${c.id === cid ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
         </div>`}
         <div id="addPane"></div>
@@ -1165,7 +1294,7 @@
     if (!el || !mine.length) return;
     el.innerHTML = `<h2>Añadidos en esta sesión (${mine.length})</h2>
       <div class="covers">${mine.slice(0, 24).map((it) => `<div class="cover-item" data-item="${it.id}">${coverHtml(it)}<div class="cover-title">${esc(it.title)}</div><div class="cover-sub">${authorLinks(it)}</div></div>`).join('')}</div>`;
-    el.onclick = (e) => { const c = e.target.closest('[data-item]'); if (c) openItem(c.dataset.item); };
+    el.onclick = (e) => { const c = e.target.closest('[data-item]'); if (c) openItem(c.dataset.item, idsIn(el)); };
   }
 
   async function addItem(data) {
@@ -1294,7 +1423,7 @@
     }
     pane.innerHTML = `
       <p class="muted" style="margin-top:0">Escanea o escribe un <b>ISBN / UPC</b> para añadirlo al instante, o busca por <b>palabras clave</b> (título, autor…).
-      Con el móvil, pulsa 📷 para escanear con la cámara; con un lector de códigos de barras, deja el cursor en la caja y escanea.</p>
+      Con el móvil, pulsa <i class="ic ic-camera"></i> para escanear con la cámara; con un lector de códigos de barras, deja el cursor en la caja y escanea.</p>
       <div class="add-row">
         <input class="input" id="isbnIn" placeholder="ISBN / UPC — p. ej. 9780141036144" inputmode="numeric" autofocus>
         ${scanBtnHtml('scanBtn')}
@@ -1361,12 +1490,12 @@
   }
 
   function blankFromAdd() {
-    return { id: uid(), collectionId: $('#addColl').value, type: group(), title: '', creators: '', isbn: '', publisher: '', publishDate: '', length: '', description: '', cover: '', tags: [], status: 'notbegun', rating: 0, notes: '', copies: 1, group: '', added: today(), readStart: '', readEnd: '', seriesComplete: false, physical: group() === 'book' && addPhysical, seriesOrder: '', genres: [], bookKind: group() === 'book' ? addKind : '', owned: !(group() === 'book' && addWish) };
+    return { id: uid(), collectionId: $('#addColl').value, type: group(), title: '', creators: '', isbn: '', publisher: '', publishDate: '', length: '', description: '', cover: '', tags: [], status: 'notbegun', rating: 0, notes: '', copies: 1, group: '', added: today(), readStart: '', readEnd: '', seriesComplete: null, physical: group() === 'book' && addPhysical, seriesOrder: '', genres: [], bookKind: group() === 'book' ? addKind : '', owned: !(group() === 'book' && addWish) };
   }
 
   function addManualPane(pane) {
     pane.innerHTML = `<p class="muted" style="margin-top:0">${group() === 'book' ? 'Para antigüedades, ediciones raras o cualquier libro que no aparezca en la búsqueda.' : `Rellena a mano los datos del ${T().label.toLowerCase()}.`}</p>
-      <button class="btn" id="openManual">✏️ Abrir formulario</button>`;
+      <button class="btn" id="openManual"><i class="ic ic-pencil"></i> Abrir formulario</button>`;
     $('#openManual').onclick = () => openEditor(blankFromAdd(), { isNew: true, onSave: (it) => { recentlyAdded.unshift(it); renderRecent(); } });
   }
 
@@ -1439,12 +1568,12 @@
   }
 
   // ---------------------------------------------------------------- Deseados
-  // «Ya lo tengo»: pasa un deseado a la biblioteca (Quiero leer) en físico o digital
+  // «Ya lo tengo»: pasa un deseado a la biblioteca (Pendiente) en físico o digital
   function markOwned(id) {
     const it = item(id);
-    openModal(`<h2>✅ Ya tengo «${esc(it.title)}»</h2>
-      <p>Pasará a tu biblioteca, en <b>🔖 Quiero leer</b>, con fecha de hoy. ¿Cómo lo tienes?</p>
-      <div class="detail-actions"><button class="btn" data-own="1">📕 Físico</button><button class="btn" data-own="0">📱 Digital</button>
+    openModal(`<h2><i class="ic ic-check-circle"></i> Ya tengo «${esc(it.title)}»</h2>
+      <p>Pasará a tu biblioteca, en <b><i class="dot dot-notbegun"></i> Pendiente</b>, con fecha de hoy. ¿Cómo lo tienes?</p>
+      <div class="detail-actions"><button class="btn" data-own="1"><i class="ic ic-book"></i> Físico</button><button class="btn" data-own="0"><i class="ic ic-phone"></i> Digital</button>
       <button class="btn secondary" data-own="">Cancelar</button></div>`);
     $('#modalBody').onclick = async (e) => {
       const b = e.target.closest('[data-own]');
@@ -1512,10 +1641,10 @@
         <td>${priorityTag(it)}</td>
         <td class="num nowrap">${fmtPrice(it.price)}</td>
         <td class="nowrap">${it.releaseDate ? fmtDate(it.releaseDate) : ''}</td>
-        <td style="text-align:right"><button class="btn small" data-own="${it.id}">✅ Ya lo tengo</button></td></tr>`).join('')}
+        <td style="text-align:right"><button class="btn small" data-own="${it.id}"><i class="ic ic-check-circle"></i> Ya lo tengo</button></td></tr>`).join('')}
       </tbody></table></div>`;
     root.innerHTML = `
-      <div class="page-head"><h1 class="title-add">🪄 Deseados <a class="btn round" href="${link('anadir')}" id="wishAdd" title="Añadir a Deseados">+</a></h1>
+      <div class="page-head"><h1 class="title-add"><i class="ic ic-wand"></i> Deseados <a class="btn round" href="${link('anadir')}" id="wishAdd" title="Añadir a Deseados">+</a></h1>
         <div class="sort"><span class="muted">Ordenar:</span> <select id="wishSort">${Object.entries({ priority: 'Prioridad', price: 'Precio', release: 'Fecha de salida', title: 'Título', series: 'Serie' }).map(([k, v]) => `<option value="${k}" ${sort === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
       <div class="stats">
         <div class="stat"><div class="n">${all.length}</div><div class="l">Deseados</div></div>
@@ -1523,7 +1652,7 @@
         <div class="stat"><div class="n">${soon.length}</div><div class="l">Próximos lanzamientos</div></div>
         <div class="stat"><div class="n">${holes.reduce((n, g) => n + g.missing.length, 0)}</div><div class="l">Huecos en tus series</div></div>
       </div>
-      ${all.length ? '' : `<div class="card empty"><div class="big">🪄</div><h2>No tienes libros deseados</h2><p>Pulsa <b>+</b> para añadir uno, o usa los huecos de tus series de abajo.</p></div>`}
+      ${all.length ? '' : `<div class="card empty"><div class="big"><i class="ic ic-wand"></i></div><h2>No tienes libros deseados</h2><p>Pulsa <b>+</b> para añadir uno, o usa los huecos de tus series de abajo.</p></div>`}
       ${now.length ? `<h2>Disponibles</h2>${table(now)}` : ''}
       ${soon.length ? `<h2 style="margin-top:24px">Próximos lanzamientos</h2>${table(soon)}` : ''}
       <h2 style="margin-top:24px">Huecos en tus series</h2>
@@ -1542,51 +1671,54 @@
       if (gap) {
         const name = gap.dataset.gap, n = gap.dataset.n;
         const sample = groupItems('book').find((x) => x.group && seriesKeyOf(x.group) === seriesKeyOf(name));
-        openEditor({ id: uid(), collectionId: currentCollectionId('book'), type: 'book', title: `${name} ${n}`, creators: sample?.creators || '', isbn: '', publisher: '', publishDate: '', length: '', description: '', cover: '', tags: [], genres: [], status: 'notbegun', rating: 0, notes: '', copies: 1, group: name, seriesOrder: n, added: today(), readStart: '', readEnd: '', seriesComplete: !!sample?.seriesComplete, physical: false, bookKind: sample?.bookKind || 'novel', owned: false, wishPriority: '', price: '', releaseDate: '' },
+        openEditor({ id: uid(), collectionId: currentCollectionId('book'), type: 'book', title: `${name} ${n}`, creators: sample?.creators || '', isbn: '', publisher: '', publishDate: '', length: '', description: '', cover: '', tags: [], genres: [], status: 'notbegun', rating: 0, notes: '', copies: 1, group: name, seriesOrder: n, added: today(), readStart: '', readEnd: '', seriesComplete: sample ? sample.seriesComplete ?? null : null, physical: false, bookKind: sample?.bookKind || 'novel', owned: false, wishPriority: '', price: '', releaseDate: '' },
           { isNew: true, onSave: () => renderWishlist(root) });
         return;
       }
       const row = e.target.closest('[data-item]');
-      if (row) openItem(row.dataset.item);
+      if (row) openItem(row.dataset.item, idsIn(root));
     };
   }
 
   // ---------------------------------------------------------------- Comprobar series completas (Hardcover)
   async function openSeriesCheck(libRoot) {
-    openModal('<h2>✔ Comprobar series completas</h2><p class="muted">Consultando Hardcover…</p>');
+    openModal('<h2><i class="ic ic-check"></i> Comprobar series completas</h2><p class="muted">Consultando Hardcover…</p>');
     let st;
     try {
       st = await api('GET', '/series/check');
-      if (!st.configured) { $('#modalBody').innerHTML = '<h2>✔ Comprobar series completas</h2><p class="overdue">Falta el token de Hardcover en el <code>.env</code> del servidor.</p>'; return; }
+      if (!st.configured) { $('#modalBody').innerHTML = '<h2><i class="ic ic-check"></i> Comprobar series completas</h2><p class="overdue">Falta el token de Hardcover en el <code>.env</code> del servidor.</p>'; return; }
       if (!st.running) st = await api('POST', '/series/check');
     } catch (e) { return; }
     const paint = async () => {
       if ($('#modal').hidden) return;
       st = await api('GET', '/series/check');
       if (st.running) {
-        const pct = st.total ? Math.round((st.done / st.total) * 100) : 0;
-        $('#modalBody').innerHTML = `<h2>✔ Comprobar series completas</h2>
-          <div class="bar" style="margin:10px 0"><div style="width:${pct || 8}%"></div></div>
+        $('#modalBody').innerHTML = `<h2><i class="ic ic-check"></i> Comprobar series completas</h2>
           <p class="muted">${esc(st.current || 'Preparando…')}</p><p class="muted" style="font-size:13px">La primera vez tarda alrededor de un minuto (hay que identificar tus series en Hardcover); después es casi inmediato.</p>`;
         setTimeout(paint, 2000);
         return;
       }
-      const toDone = st.results.filter((r) => r.hcCompleted), toOpen = st.results.filter((r) => !r.hcCompleted);
+      const toDone = st.results.filter((r) => r.hcCompleted && r.source !== 'guess'), toOpen = st.results.filter((r) => !r.hcCompleted),
+        guesses = st.results.filter((r) => r.source === 'guess');
       const rowsHtml = (list, kind) => list.map((r) => `<label class="check-row"><input type="checkbox" data-key="${esc(r.key)}" data-kind="${kind}" checked>
           <span><b>${esc(r.name)}</b>${seriesKeyOf(r.hcName) !== seriesKeyOf(r.name) ? ` <span class="muted">(${esc(r.hcName)})</span>` : ''}
-          <span class="muted"> · tienes ${r.books}${r.hcBooks ? ` de ${r.hcBooks}` : ''}</span></span></label>`).join('');
-      $('#modalBody').innerHTML = `<h2>✔ Comprobar series completas</h2>
+          <span class="muted"> · tienes ${r.books}${r.hcBooks ? ` de ${r.hcBooks}` : ''}</span>${r.reason ? `<br><small class="muted">${esc(r.reason)}</small>` : ''}</span></label>`).join('');
+      $('#modalBody').innerHTML = `<h2><i class="ic ic-check"></i> Comprobar series completas</h2>
         <p class="muted" style="font-size:13px">Según <b>Hardcover</b> (lo mantiene su comunidad y puede equivocarse). Solo se muestran las series en las que no coincide con lo que tienes marcado. Desmarca las que no quieras cambiar.</p>
         ${st.errors.length ? `<p class="overdue" style="font-size:13px">${st.errors.map(esc).join('<br>')}</p>` : ''}
         ${toDone.length ? `<h3>Terminadas según Hardcover → marcar como <span class="stag complete">Completa</span></h3><div class="check-list">${rowsHtml(toDone, 'done')}</div>` : ''}
         ${toOpen.length ? `<h3 style="margin-top:16px">Sin terminar según Hardcover → marcar como <span class="stag incomplete">Incompleta</span></h3><div class="check-list">${rowsHtml(toOpen, 'open')}</div>` : ''}
+        ${guesses.length ? `<h3 style="margin-top:16px">Probablemente terminadas → marcar como <span class="stag complete">Completa</span></h3>
+          <p class="muted" style="font-size:13px">Hardcover no lo indica, pero no ha salido ningún libro en los últimos años ni hay ninguno anunciado. Desmarca las que sepas que siguen abiertas.</p>
+          <div class="check-list">${rowsHtml(guesses, 'guess')}</div>` : ''}
+        ${st.unresolved ? `<p class="muted" style="font-size:13px;margin-top:12px">${st.unresolved} series siguen como <span class="stag unknown">Desconocido</span>: no están en Hardcover o no hay datos suficientes. Puedes marcarlas a mano pulsando su etiqueta.</p>` : ''}
         ${st.results.length ? `<div class="detail-actions"><button class="btn" id="applyCheck">Aplicar</button><button class="btn secondary" id="cancelCheck">Cancelar</button></div>`
-          : '<p>✨ Todo coincide: no hay nada que cambiar.</p><div class="detail-actions"><button class="btn secondary" id="cancelCheck">Cerrar</button></div>'}`;
+          : '<p><i class="ic ic-sparkles"></i> Todo coincide: no hay nada que cambiar.</p><div class="detail-actions"><button class="btn secondary" id="cancelCheck">Cerrar</button></div>'}`;
       $('#cancelCheck').onclick = closeModal;
       const apply = $('#applyCheck');
       if (apply) apply.onclick = async () => {
         const pick = (kind) => $$(`#modalBody input[data-kind="${kind}"]:checked`).map((c) => c.dataset.key);
-        const done = pick('done'), open = pick('open');
+        const done = [...pick('done'), ...pick('guess')], open = pick('open');
         apply.disabled = true;
         if (done.length) await api('POST', '/series/complete', { keys: done, complete: true });
         if (open.length) await api('POST', '/series/complete', { keys: open, complete: false });
@@ -1607,7 +1739,7 @@
     return (state.upcoming || []).filter((u) => !taken.has(seriesKeyOf(u.seriesName) + '#' + parseFloat(u.position)));
   }
 
-  // Añade un resultado a la biblioteca (Quiero leer, físico o digital) o a Deseados
+  // Añade un resultado a la biblioteca (Pendiente, físico o digital) o a Deseados
   async function addUpcoming(id, owned, physical = false) {
     const u = (state.upcoming || []).find((x) => x.id === id);
     if (!u) return;
@@ -1620,7 +1752,7 @@
     };
     const it = await api('POST', '/items', data);
     state.items.unshift(it);
-    toast(`«${it.title}» añadido a ${owned ? '🔖 Quiero leer' : '🪄 Deseados'}`);
+    toast(`«${it.title}» añadido a ${owned ? 'Pendiente' : 'Deseados'}`);
   }
 
   let upcomingPoll = null;
@@ -1643,12 +1775,12 @@
         <td>${esc(u.seriesName)} · <b>nº ${esc(u.position)}</b>${u.hcSeries && seriesKeyOf(u.hcSeries) !== seriesKeyOf(u.seriesName) ? `<div class="muted" style="font-size:12px">${esc(u.hcSeries)}</div>` : ''}</td>
         <td>${esc(u.creators)}</td>
         <td class="nowrap">${u.releaseDate ? fmtDate(u.releaseDate) : `<span class="muted">${u.state === 'out' ? 'fecha desconocida' : 'sin fecha'}</span>`}</td>
-        <td class="up-actions"><button class="btn small" data-upown="${u.id}">➕ Quiero leer</button> <button class="btn small secondary" data-upwish="${u.id}">🪄 Deseados</button></td></tr>`).join('')}
+        <td class="up-actions"><button class="btn small" data-upown="${u.id}"><i class="ic ic-plus"></i> Pendiente</button> <button class="btn small secondary" data-upwish="${u.id}"><i class="ic ic-wand"></i> Deseados</button></td></tr>`).join('')}
       </tbody></table></div>`;
     root.innerHTML = `
-      <div class="page-head"><h1>📅 Próximos lanzamientos</h1>
+      <div class="page-head"><h1><i class="ic ic-calendar"></i> Próximos lanzamientos</h1>
         ${st.running ? '<button class="btn secondary" id="upStop">Detener</button>'
-          : `<button class="btn" id="upScan" ${st.configured ? '' : 'disabled'}>🔍 Buscar próximos lanzamientos</button>`}</div>
+          : `<button class="btn" id="upScan" ${st.configured ? '' : 'disabled'}><i class="ic ic-search"></i> Buscar próximos lanzamientos</button>`}</div>
       <p class="muted" style="margin-top:-8px">Busca en <b>Hardcover</b> los libros de tus series (no marcadas como completas) que no tienes ni están en Deseados y van después de tu último número.
         Las fechas son las de la <b>edición original</b> (normalmente en inglés): la traducción suele salir más tarde.</p>
       ${st.configured ? '' : '<div class="card"><p class="overdue" style="margin:0">Falta el token de Hardcover: añade <code>BIBLIOTECA_HARDCOVER_TOKEN</code> al archivo <code>.env</code> del servidor y reinicia con <code>docker compose up -d</code>.</p></div>'}
@@ -1657,10 +1789,10 @@
           <p class="muted" style="margin:4px 0 0;font-size:13px">Hardcover admite unas 60 consultas por minuto: tarda unos minutos. Puedes seguir usando la web.</p></div>` : ''}
       ${!st.running && st.lastRun ? `<p class="muted" style="font-size:13px">Última búsqueda: ${fmtDate(st.lastRun)}${st.finished === 'cancelled' ? ' (la última se detuvo antes de terminar: se muestran los resultados anteriores)' : ''}.</p>` : ''}
       ${st.errors?.length ? `<details style="margin-bottom:12px"><summary class="muted">${st.errors.length} avisos</summary><ul class="muted" style="font-size:12px">${st.errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></details>` : ''}
-      ${!st.running && !st.lastRun ? `<div class="card empty"><div class="big">📅</div><h2>Todavía no has buscado</h2><p>Pulsa <b>🔍 Buscar próximos lanzamientos</b>.</p></div>` : ''}
+      ${!st.running && !st.lastRun ? `<div class="card empty"><div class="big"><i class="ic ic-calendar"></i></div><h2>Todavía no has buscado</h2><p>Pulsa <b><i class="ic ic-search"></i> Buscar próximos lanzamientos</b>.</p></div>` : ''}
       ${soon.length ? `<h2>Próximamente</h2>${table(soon)}` : ''}
       ${out.length ? `<h2 style="margin-top:24px">Ya publicados que te faltan</h2><p class="muted" style="margin-top:-6px;font-size:13px">Libros posteriores al último que tienes de la serie.</p>${table(out)}` : ''}
-      ${st.lastRun && !st.running && !list.length ? '<div class="card empty"><div class="big">✨</div><h2>Nada nuevo</h2><p>No hay libros pendientes en tus series, o ya están en tu biblioteca o en Deseados.</p></div>' : ''}`;
+      ${st.lastRun && !st.running && !list.length ? '<div class="card empty"><div class="big"><i class="ic ic-sparkles"></i></div><h2>Nada nuevo</h2><p>No hay libros pendientes en tus series, o ya están en tu biblioteca o en Deseados.</p></div>' : ''}`;
     const scan = $('#upScan', root);
     if (scan) scan.onclick = async () => { await api('POST', '/upcoming/scan'); renderUpcoming(root); };
     const stop = $('#upStop', root);
@@ -1670,8 +1802,8 @@
       if (wish) { wish.disabled = true; await addUpcoming(wish.dataset.upwish, false); renderSideNav('book', 'proximos'); renderUpcoming(root); }
       if (own) {
         const u = (state.upcoming || []).find((x) => x.id === own.dataset.upown);
-        openModal(`<h2>➕ «${esc(u.title)}» a Quiero leer</h2><p>Pasará a tu biblioteca, en <b>🔖 Quiero leer</b>. ¿Cómo lo tienes?</p>
-          <div class="detail-actions"><button class="btn" data-ph="1">📕 Físico</button><button class="btn" data-ph="0">📱 Digital</button><button class="btn secondary" data-ph="">Cancelar</button></div>`);
+        openModal(`<h2><i class="ic ic-plus"></i> «${esc(u.title)}» a Pendiente</h2><p>Pasará a tu biblioteca, en <b><i class="dot dot-notbegun"></i> Pendiente</b>. ¿Cómo lo tienes?</p>
+          <div class="detail-actions"><button class="btn" data-ph="1"><i class="ic ic-book"></i> Físico</button><button class="btn" data-ph="0"><i class="ic ic-phone"></i> Digital</button><button class="btn secondary" data-ph="">Cancelar</button></div>`);
         $('#modalBody').onclick = async (ev) => {
           const b = ev.target.closest('[data-ph]');
           if (!b) return;
@@ -1740,7 +1872,7 @@
       : k === 'genres' ? v.map((g) => `<span class="tag genre">${esc(g)}</span>`).join(' ')
       : k === 'description' ? `<span class="meta-desc">${esc(v)}</span>`
       : k === 'bookKind' ? kindTag({ bookKind: v })
-      : k === 'group' ? esc(v) + (d.seriesOrder ? ` · nº ${esc(d.seriesOrder)}` : '') + (d.seriesComplete ? ' <span class="stag complete">Completa</span>' : '')
+      : k === 'group' ? esc(v) + (d.seriesOrder ? ` · nº ${esc(d.seriesOrder)}` : '') + (d.seriesComplete != null ? ' ' + seriesTag({ group: d.group, seriesComplete: d.seriesComplete }) : '')
       : k === 'seriesOrder' ? `nº ${esc(v)}` : esc(v));
     const current = (k) => (k === 'bookKind' ? kindTag(it) : k === 'cover' ? (it.cover ? `<img class="meta-cover" src="${esc(coverUrl(it))}" alt="">${localCover ? '' : '<br><small class="muted">sin guardar</small>'}` : '—')
       : k === 'group' ? (it.group ? esc(it.group) + (it.seriesOrder ? ` · nº ${esc(it.seriesOrder)}` : '') : '—')
@@ -1767,7 +1899,7 @@
       const patch = {};
       rows.forEach((k) => { if (f[k].checked) patch[k] = d[k]; });
       if (patch.group && d.seriesOrder) patch.seriesOrder = d.seriesOrder;
-      if (patch.group && d.seriesComplete) patch.seriesComplete = true;     // serie nueva que Hardcover da por completada
+      if (patch.group && d.seriesComplete != null) patch.seriesComplete = d.seriesComplete;     // serie nueva: lo que diga Hardcover
       if ((patch.group || patch.seriesOrder) && d.hcSeriesId) patch.hcSeriesId = d.hcSeriesId; // recordar la serie de Hardcover
       if (!Object.keys(patch).length) { openItem(id); return; }
       const btn = f.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = 'Guardando…';
@@ -1878,7 +2010,7 @@
       readStart,
       readEnd,
       // solo si el CSV trae la columna: si no, cada libro hereda el valor de su serie
-      ...(hasSeriesCol ? { seriesComplete: yes(get(r, ...seriesCols)) } : {}),
+      ...(hasSeriesCol ? { seriesComplete: ((v) => (!v.trim() || /^(-1|null|desconocid[oa]|unknown)$/i.test(v.trim()) ? null : yes(v)))(get(r, ...seriesCols)) } : {}),
       seriesOrder: (() => { const o = parseSeriesOrder(get(r, 'series_order', 'seriesorder', 'orden_serie', 'numero_serie')); return o === null ? '' : o; })(),
       // físico/digital: solo si el CSV trae la columna (sí/no, o «físico»/«digital»)
       ...(physCols.some((c) => head.includes(c)) ? { physical: /^(1|true|s[ií]|yes|y|f[ií]sico|physical|papel|paper)$/i.test(get(r, ...physCols).trim()) } : {}),
@@ -1967,7 +2099,7 @@
     root.onclick = async (e) => {
       const el = e.target.closest('[data-ret],[data-renew],[data-item]');
       if (!el) return;
-      if (el.dataset.item) { e.preventDefault(); openItem(el.dataset.item); return; }
+      if (el.dataset.item) { e.preventDefault(); openItem(el.dataset.item, idsIn(root)); return; }
       const l = state.loans.find((x) => x.id === (el.dataset.ret || el.dataset.renew));
       const change = el.dataset.ret ? { returned: today() } : { due: addDays(l.due > today() ? l.due : today(), LOAN_DAYS) };
       upsert(state.loans, await api('PUT', `/loans/${l.id}`, change));
@@ -2028,7 +2160,7 @@
     const isBook = group() === 'book';
     const series = new Map();
     items.forEach((i) => { if (i.group) series.set(seriesKeyOf(i.group), i.seriesComplete); });
-    const bySeries = [['Completas', [...series.values()].filter(Boolean).length], ['Incompletas', [...series.values()].filter((v) => !v).length], ['Standalone', count((i) => !i.group)]];
+    const bySeries = [['Completas', [...series.values()].filter((v) => v === true).length], ['Incompletas', [...series.values()].filter((v) => v === false).length], ['Desconocidas', [...series.values()].filter((v) => v == null).length], ['Standalone', count((i) => !i.group)]];
     const tagCount = {};
     items.forEach((i) => (i.genres || []).forEach((t) => (tagCount[t] = (tagCount[t] || 0) + 1)));
     const topTags = Object.entries(tagCount).sort((a, b) => b[1] - a[1]).slice(0, 8);
@@ -2051,16 +2183,16 @@
         <div class="card"><h2>Géneros más frecuentes</h2>${topTags.length ? bars(topTags) : '<p class="muted">Sin géneros: usa «Completar metadatos».</p>'}</div>
         <div class="card"><h2>Últimos añadidos</h2>${items.length ? '' : '<p class="muted">Todavía no hay ítems.</p>'}${items.slice().sort((a, b) => b.added.localeCompare(a.added)).slice(0, 6).map((i) => `<div style="padding:5px 0;border-bottom:1px solid var(--line)"><a href="#" data-item="${i.id}">${esc(i.title)}</a> <span class="muted">· ${fmtDate(i.added)}</span></div>`).join('')}</div>
       </div>`;
-    root.onclick = (e) => { const el = e.target.closest('[data-item]'); if (el) { e.preventDefault(); openItem(el.dataset.item); } };
+    root.onclick = (e) => { const el = e.target.closest('[data-item]'); if (el) { e.preventDefault(); openItem(el.dataset.item, idsIn(root)); } };
     if (isBook) bindReadingCharts(root);
   }
 
   // ---------------------------------------------------------------- Panel: gráficas de lectura
   // Colores (paleta validada para daltonismo y contraste sobre el fondo blanco):
-  // serie 1 = Leído (azul), serie 2 = Quiero leer (naranja). El texto nunca va en el color de la serie.
+  // serie 1 = Leído (azul), serie 2 = Pendiente (naranja). El texto nunca va en el color de la serie.
   const CHART = { read: '#2a78d6', want: '#eb6834', grid: 'var(--line)', axis: 'var(--muted)' };
   const periodLabel = (p) => (p.length === 7 ? `${MONTHS_LONG[+p.slice(5, 7) - 1]} ${p.slice(0, 4)}` : p);
-  // Panel → lista: «Leído» (opcionalmente de un año o mes) o «Quiero leer»
+  // Panel → lista: «Leído» (opcionalmente de un año o mes) o «Pendiente»
   function goToList(section, period = '') {
     const u = ui();
     Object.assign(u, { q: '', tag: '', genre: '', author: '', status: '', kind: '' });
@@ -2086,7 +2218,7 @@
     return [...ys].filter((y) => y >= '1900').sort();
   }
 
-  // Situación de la biblioteca al final de un mes: libros leídos (acumulado) y en «Quiero leer»
+  // Situación de la biblioteca al final de un mes: libros leídos (acumulado) y en «Pendiente»
   function snapshot(items, end) {
     let read = 0, want = 0;
     for (const it of items) {
@@ -2126,7 +2258,7 @@
           <rect class="hit" x="${L + slot * m}" y="${TOP}" width="${slot}" height="${ph}" data-tip="bar" data-m="${m}" ${l.length ? `data-go="leido" data-period="${year}-${String(m + 1).padStart(2, '0')}"` : ''}/>`;
       }).join('')}
     </svg>`;
-    // ---- crecimiento: leídos (acumulado) y «Quiero leer» al final de cada mes
+    // ---- crecimiento: leídos (acumulado) y «Pendiente» al final de cada mes
     const growth = MONTHS.map((_, m) => (m <= nowMonth ? snapshot(items, lastDay(y, m)) : null));
     const pts = growth.filter(Boolean);
     const scG = niceScale(Math.max(0, ...pts.flatMap((g) => [g.read, g.want]))), maxG = scG.max;
@@ -2141,7 +2273,7 @@
     if (Math.abs(yr - yw) < 16) { const mid = (yr + yw) / 2; if (yr <= yw) { yr = mid - 8; yw = mid + 8; } else { yr = mid + 8; yw = mid - 8; } }
     const endLabel = (k, yy, name, color) => `<line x1="${xG(lm) + 6}" x2="${xG(lm) + 16}" y1="${yG(last[k])}" y2="${yy}" stroke="${color}" stroke-width="2"/>
       <text x="${xG(lm) + 20}" y="${yy + 4}" class="lbl lbl-link" data-go="${k === 'read' ? 'leido' : 'quiero-leer'}">${name} <tspan class="lblv">${last[k]}</tspan></text>`;
-    const lineSvg = `<svg class="chart" data-max="${maxG}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Crecimiento en ${year}: ${last.read} leídos y ${last.want} en Quiero leer al final del periodo">
+    const lineSvg = `<svg class="chart" data-max="${maxG}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Crecimiento en ${year}: ${last.read} leídos y ${last.want} en Pendiente al final del periodo">
       ${scG.ticks.map((v) => `<line x1="${L}" x2="${L + gw}" y1="${yG(v)}" y2="${yG(v)}" style="stroke:${CHART.grid}" stroke-width="1"/>
         <text x="${L - 6}" y="${yG(v) + 4}" text-anchor="end" class="ax">${v}</text>`).join('')}
       ${MONTHS.map((n, m) => (gslot >= 30 || m % 2 === 0 ? `<text x="${xG(m)}" y="${H - 8}" text-anchor="middle" class="ax">${n}</text>` : '')).join('')}
@@ -2151,9 +2283,9 @@
       ${['want', 'read'].map((k) => `<circle class="dot dot-${k}" r="4" cx="0" cy="0" fill="${CHART[k]}" style="stroke:var(--card)" stroke-width="2" visibility="hidden"/>`).join('')}
       <circle r="4" cx="${xG(lm)}" cy="${yG(last.want)}" fill="${CHART.want}" style="stroke:var(--card)" stroke-width="2"/>
       <circle r="4" cx="${xG(lm)}" cy="${yG(last.read)}" fill="${CHART.read}" style="stroke:var(--card)" stroke-width="2"/>
-      ${endLabel('read', yr, 'Leído', CHART.read)}${endLabel('want', yw, 'Quiero leer', CHART.want)}` : ''}
+      ${endLabel('read', yr, 'Leído', CHART.read)}${endLabel('want', yw, 'Pendiente', CHART.want)}` : ''}
       ${pts.map((_, m) => `<rect class="hit" x="${xG(m) - gslot / 2}" y="${TOP}" width="${gslot}" height="${ph}" data-tip="line" data-m="${m}"/>`).join('')}
-      ${pts.length ? `<path class="line-hit" d="${line('want')}" data-go="quiero-leer"><title>Ver la lista de Quiero leer</title></path>
+      ${pts.length ? `<path class="line-hit" d="${line('want')}" data-go="quiero-leer"><title>Ver la lista de pendientes</title></path>
       <path class="line-hit" d="${line('read')}" data-go="leido"><title>Ver la lista de leídos</title></path>` : ''}
     </svg>`;
     const diff = total - prev;
@@ -2174,11 +2306,11 @@
       </div>
       <div class="card chart-card">
         <div class="chart-head"><div><h2>Crecimiento en ${year}</h2>
-          <div class="muted hero-sub">Libros leídos (acumulado) y libros en «Quiero leer» al final de cada mes${year === t.slice(0, 4) ? ', hasta hoy' : ''}.</div></div>
-          <div class="legend"><span><i style="background:${CHART.read}"></i>Leído</span><span><i style="background:${CHART.want}"></i>Quiero leer</span></div></div>
+          <div class="muted hero-sub">Libros leídos (acumulado) y libros en «Pendiente» al final de cada mes${year === t.slice(0, 4) ? ', hasta hoy' : ''}.</div></div>
+          <div class="legend"><span><i style="background:${CHART.read}"></i>Leído</span><span><i style="background:${CHART.want}"></i>Pendiente</span></div></div>
         <div class="chart-wrap">${lineSvg}<div class="chart-tip" hidden></div></div>
         <details class="chart-table"><summary class="muted">Ver los datos en tabla</summary>
-          <table class="list-table"><thead><tr><th>Mes</th><th class="num">Leídos en el mes</th><th class="num">Leídos (acumulado)</th><th class="num">Quiero leer</th></tr></thead><tbody>
+          <table class="list-table"><thead><tr><th>Mes</th><th class="num">Leídos en el mes</th><th class="num">Leídos (acumulado)</th><th class="num">Pendiente</th></tr></thead><tbody>
           ${MONTHS_LONG.map((n, m) => `<tr><td>${n} ${year}</td><td class="num">${perMonth[m].length}</td><td class="num">${growth[m] ? growth[m].read : ''}</td><td class="num">${growth[m] ? growth[m].want : ''}</td></tr>`).join('')}
           </tbody></table></details>
       </div>`;
@@ -2212,7 +2344,7 @@
           const vb = svg.viewBox.baseVal, ph = vb.height - 16 - 26, max = +svg.dataset.max;
           tip.innerHTML = `<b>Final de ${MONTHS_LONG[m]} ${D.year}</b>
             <div class="tip-row"><i style="background:${CHART.read}"></i>Leído <b>${g.read}</b></div>
-            <div class="tip-row"><i style="background:${CHART.want}"></i>Quiero leer <b>${g.want}</b></div>
+            <div class="tip-row"><i style="background:${CHART.want}"></i>Pendiente <b>${g.want}</b></div>
             <div class="tip-hint">Pulsa una línea para ver su lista</div>`;
           ['read', 'want'].forEach((k) => {
             const dot = $(`.dot-${k}`, svg);
@@ -2292,9 +2424,9 @@
     box.innerHTML = !st.configured
       ? `<p class="muted">Revisa los libros de tu Calibre-Web (por su catálogo <b>OPDS</b>) y añade a la biblioteca los que no tienes.</p>
          <p class="overdue" style="margin-bottom:0">Falta configurarlo: añade <code>BIBLIOTECA_CALIBRE_WEB_URL</code>, <code>BIBLIOTECA_CALIBRE_WEB_USER</code> y <code>BIBLIOTECA_CALIBRE_WEB_PASSWORD</code> al <code>.env</code> del servidor y reinicia con <code>docker compose up -d</code>.</p>`
-      : `<p class="muted">Revisa los libros de <b>${esc(st.url)}</b> (catálogo OPDS) y añade a la biblioteca los que no tienes: como <b>digitales</b>, en <b>Quiero leer</b>, con su serie, géneros (etiquetas de Calibre) y portada. Nada se añade sin que lo elijas.</p>
+      : `<p class="muted">Revisa los libros de <b>${esc(st.url)}</b> (catálogo OPDS) y añade a la biblioteca los que no tienes: como <b>digitales</b>, en <b>Pendiente</b>, con su serie, géneros (etiquetas de Calibre) y portada. Nada se añade sin que lo elijas.</p>
         <div class="detail-actions" style="margin-top:0">
-          ${st.running ? '<button class="btn secondary" id="calStop">Detener</button>' : '<button class="btn" id="calScan">🔄 Revisar Calibre-Web</button>'}
+          ${st.running ? '<button class="btn secondary" id="calStop">Detener</button>' : '<button class="btn" id="calScan"><i class="ic ic-refresh"></i> Revisar Calibre-Web</button>'}
           ${st.lastRun && !st.running ? `<span class="muted" style="align-self:center;font-size:13px">Última revisión: ${fmtDate(st.lastRun)}</span>` : ''}
         </div>
         ${st.running ? `<div style="margin-top:12px"><div class="bar" style="margin-bottom:8px"><div style="width:${pct || 6}%"></div></div>
@@ -2302,7 +2434,7 @@
         ${st.errors.length ? `<p class="overdue" style="font-size:13px">${st.errors.slice(-6).map(esc).join('<br>')}</p>` : ''}
         ${!st.running && st.lastRun ? `
           <p style="margin:14px 0 8px"><b>${r.total}</b> libros en Calibre-Web · <b>${r.present}</b> ya en tu biblioteca · <b>${r.new.length}</b> nuevos${r.wished.length ? ` · <b>${r.wished.length}</b> en Deseados` : ''}${r.ignored ? ` · ${r.ignored} descartados (<a href="#" id="calUnignore">volver a proponerlos</a>)` : ''}</p>
-          ${r.wished.length ? `<h3>Están en 🪄 Deseados → pasarán a tu biblioteca (digital)</h3><div class="check-list">${r.wished.map((b) => row(b, 'wished')).join('')}</div>` : ''}
+          ${r.wished.length ? `<h3>Están en <i class="ic ic-wand"></i> Deseados → pasarán a tu biblioteca (digital)</h3><div class="check-list">${r.wished.map((b) => row(b, 'wished')).join('')}</div>` : ''}
           ${r.new.length ? `<h3 style="margin-top:14px">Nuevos</h3>
             <div class="cal-tools"><a href="#" data-all="1">Marcar todos</a> · <a href="#" data-all="0">Ninguno</a></div>
             <div class="check-list cal-list">${r.new.map((b) => row(b, 'new')).join('')}</div>` : ''}
@@ -2310,7 +2442,7 @@
             ${readCount ? `<label class="check-row" style="margin-top:10px"><input type="checkbox" id="calRead"> <span>Marcar como <b>leídos</b> (con fecha de hoy) los ${readCount} que están leídos en Calibre-Web</span></label>` : ''}
             <div class="detail-actions"><button class="btn" id="calAdd">Añadir seleccionados</button>
               ${r.new.length ? '<button class="btn secondary" id="calIgnore">No volver a proponer los seleccionados</button>' : ''}</div>`
-          : '<p>✨ Tu biblioteca ya tiene todos los libros de Calibre-Web.</p>'}` : ''}`;
+          : '<p><i class="ic ic-sparkles"></i> Tu biblioteca ya tiene todos los libros de Calibre-Web.</p>'}` : ''}`;
     const go = (sel, fn) => { const el = $(sel, box); if (el) el.onclick = fn; };
     go('#calScan', async () => { await api('POST', '/calibre/sync'); renderCalibre(root); });
     go('#calStop', async () => { await api('POST', '/calibre/sync/cancel'); renderCalibre(root); });
@@ -2435,7 +2567,7 @@
   loadMetaSources();
   loadBgSources();
   reload().then(migrateLegacy).then(() => { save(); if (!location.hash) location.replace(link('catalogo')); route(); }).catch(() => {
-    $('#app').innerHTML = `<div class="card empty"><div class="big">🔌</div><h2>No se puede conectar con el servidor</h2>
+    $('#app').innerHTML = `<div class="card empty"><div class="big"><i class="ic ic-plug"></i></div><h2>No se puede conectar con el servidor</h2>
       <p>Arranca la aplicación con <code>python3 server.py</code> y abre <a href="http://localhost:8000">http://localhost:8000</a>.</p></div>`;
   });
 })();

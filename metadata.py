@@ -364,7 +364,7 @@ class Hardcover:
             "group": ((series.get("series") or {}).get("name") or "") if series else "",
             "seriesOrder": (str(int(pos)) if float(pos) == int(pos) else str(pos)) if isinstance(pos, (int, float)) else "",
             "hcSeriesId": int((series.get("series") or {}).get("id") or 0) if series else 0,
-            "seriesDone": bool((series.get("series") or {}).get("is_completed")) if series else False,
+            "seriesDone": (series.get("series") or {}).get("is_completed") if series else None,   # None: sin datos
         }
 
     def _with_canonical(self, out, b):
@@ -599,9 +599,22 @@ def lookup(sources, isbn="", title="", author="", have=None):
             continue
         if res and title and not title_matches(title, res.get("title"), loose=bool(isbn)):
             # sin ISBN el título debe coincidir; con ISBN también (hay ISBN mal registrados
-            # que en cada base de datos apuntan a un libro distinto), aunque con más margen
-            entry.update(status="not_found", note=f"descartado: «{str(res.get('title'))[:60]}» no es este libro")
-            continue
+            # que en cada base de datos apuntan a un libro distinto), aunque con más margen.
+            # Si el ISBN lleva a otro libro (o a una ficha provisional, «Autor Bk 6 PB»),
+            # se prueba en esa misma fuente por título y autor.
+            wrong = str(res.get("title"))[:60]
+            res = None
+            if isbn:
+                try:
+                    res = src.lookup("", title, author)
+                except SourceError:
+                    res = None
+                if res and not title_matches(title, res.get("title")):
+                    res = None
+            if not res:
+                entry.update(status="not_found", note=f"descartado: «{wrong}» no es este libro")
+                continue
+            entry["note"] = f"el ISBN lleva a «{wrong}»: buscado por título"
         if not res:
             entry["status"] = "not_found"
             continue
