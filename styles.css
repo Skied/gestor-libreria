@@ -480,6 +480,14 @@ div.field { margin-bottom: 12px; }
 .add-format .switch { padding-top: 0; }
 .add-format .muted { font-size: 13px; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
+.read-flag {
+  position: absolute; right: 6px; bottom: 6px; z-index: 3; width: 34px; height: 34px; border-radius: 50%;
+  border: 2px solid #fff; background: var(--accent); color: var(--on-accent); display: grid; place-items: center;
+  cursor: pointer; padding: 0; font-size: 16px; box-shadow: 0 2px 6px rgba(0,0,0,.35);
+}
+.read-flag.end { background: var(--green, #2f9e5b); color: #fff; }
+.read-flag:hover { filter: brightness(1.08); }
+.read-flag:disabled { opacity: .6; }
 .order-flag { position: absolute; top: 6px; left: 6px; z-index: 2; background: var(--navy); color: #fff; font-size: 11px; font-weight: 900; padding: 2px 7px; border-radius: 3px; }
 
 /* ---------- Enlaces de autor ---------- */

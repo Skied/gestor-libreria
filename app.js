@@ -618,8 +618,33 @@
     : '<span class="pill pill-wish"><i class="ic ic-wand"></i> Deseado</span>';
   const ratingLine = (it) => (it.rating ? `<div class="cover-rating"><span class="star">★</span> ${String(it.rating).replace('.', ',')}</div>` : '');
 
+  // Botón rápido de lectura: solo en libros propios sin las fechas rellenas (y no abandonados).
+  // 'start' → pone hoy como inicio; 'end' → pone hoy como fin; '' → no se muestra.
+  const readActOf = (it) => it.type !== 'book' || !isOwned(it) || it.status === 'abandoned' || it.readEnd ? '' : it.readStart ? 'end' : 'start';
+  async function markRead(id) {
+    const act = readActOf(item(id));
+    if (!act) return;
+    upsert(state.items, await api('PUT', `/items/${id}`, act === 'start' ? { readStart: today() } : { readEnd: today() }));
+    toast(act === 'start' ? 'Lectura empezada hoy' : 'Lectura terminada hoy');
+    route();
+  }
+  const readBtnHtml = (it) => {
+    const act = readActOf(it);
+    return !act ? '' : act === 'start'
+      ? `<button type="button" class="read-flag" data-read="${it.id}" title="Empezar: poner hoy como inicio de lectura" aria-label="Empezar a leer"><i class="ic ic-book-open"></i></button>`
+      : `<button type="button" class="read-flag end" data-read="${it.id}" title="Terminado: poner hoy como fin de lectura" aria-label="Marcar como terminado"><i class="ic ic-check"></i></button>`;
+  };
+  // en captura para que el clic no llegue a la tarjeta y no abra la ficha
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-read]');
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    b.disabled = true;
+    markRead(b.dataset.read).catch(() => { b.disabled = false; });
+  }, true);
+
   const coverItemHtml = (it, extra = '') => `<div class="cover-item" data-item="${it.id}">
-      ${coverHtml(it, extra + (it.type === 'book' && kindOf(it) !== 'novel' ? `<span class="kind-flag k-${kindOf(it)}">${BOOK_KINDS[kindOf(it)]}</span>` : ''))}
+      ${coverHtml(it, extra + readBtnHtml(it) + (it.type === 'book' && kindOf(it) !== 'novel' ? `<span class="kind-flag k-${kindOf(it)}">${BOOK_KINDS[kindOf(it)]}</span>` : ''))}
       <div class="cover-title">${esc(it.title)}</div>
       <div class="cover-sub">${authorLinks(it)}</div>
       ${ratingLine(it)}
@@ -822,6 +847,7 @@
     const IT = TYPES[it.type], isBookItem = it.type === 'book';
     const loan = activeLoan(it.id);
     const row = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : '';
+    const readAct = readActOf(it);
     openModal(`
       <div class="detail">
         <div class="detail-head">
@@ -855,7 +881,9 @@
           ${it.description ? `<div class="desc"><p class="desc-text clamp" id="descText">${esc(it.description)}</p><button type="button" class="link-btn desc-toggle" id="descToggle" data-act="desc" hidden>Ver descripción completa</button></div>` : ''}
           <div class="detail-actions tiles">
             ${isOwned(it) ? '' : '<button class="btn" data-act="own" title="Ya lo tengo: pasa a tu biblioteca"><i class="ic ic-check-circle"></i>Lo tengo</button>'}
-            <button class="btn ${isOwned(it) ? '' : 'secondary'}" data-act="edit" title="Editar"><i class="ic ic-pencil"></i>Editar</button>
+            ${!readAct ? '' : readAct === 'start' ? '<button class="btn" data-act="read" title="Poner hoy como inicio de lectura"><i class="ic ic-book-open"></i>Empezar</button>'
+              : '<button class="btn" data-act="read" title="Poner hoy como fin de lectura"><i class="ic ic-check-circle"></i>Terminado</button>'}
+            <button class="btn ${isOwned(it) && !readAct ? '' : 'secondary'}" data-act="edit" title="Editar"><i class="ic ic-pencil"></i>Editar</button>
             ${it.type === 'book' || it.type === 'boardgame' ? '<button class="btn secondary" data-act="meta" title="Completar metadatos"><i class="ic ic-search"></i>Metadatos</button>' : ''}
             ${!isOwned(it) ? '' : loan ? '<button class="btn secondary" data-act="return" title="Registrar devolución"><i class="ic ic-download"></i>Devuelto</button>'
               : it.type === 'book' && !it.physical ? '<button class="btn secondary" disabled title="Solo se prestan libros físicos"><i class="ic ic-upload"></i>Prestar</button>'
@@ -875,6 +903,7 @@
         $('#descToggle').textContent = open ? 'Ver menos' : 'Ver descripción completa';
       }
       if (act === 'series') openSeries(it.group, it.id);
+      if (act === 'read') { await markRead(it.id); openItem(it.id); }
       if (act === 'edit') openEditor(it);
       if (act === 'meta') openMetadata(it.id);
       if (act === 'own') markOwned(it.id);

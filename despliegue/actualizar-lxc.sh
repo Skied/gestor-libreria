@@ -3,7 +3,7 @@
 # Uso: despliegue/actualizar-lxc.sh [root@IP-de-Proxmox] [id-del-LXC]
 # Requiere acceso SSH como root a Proxmox. Los datos (/var/lib/biblioteca) no se tocan.
 set -euo pipefail
-PVE=${1:-root@192.168.68.60}
+PVE=${1:-root@192.168.1.60}
 CT=${2:-101}
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 FILES=(server.py metadata.py boardgames.py calibre_opds.py index.html app.js styles.css favicon.ico apple-touch-icon.png logo.png)
