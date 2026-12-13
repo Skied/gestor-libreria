@@ -54,3 +54,15 @@ En lugar de colecciones, los libros tienen cuatro colecciones predefinidas segú
 
 - **Juegos de mesa por código de barras:** al escanear (con la cámara) o escribir el EAN/UPC se consulta **GameUPC**, que lo traduce a un juego de BoardGameGeek. Si el código está verificado se abre la ficha ya rellena; si no, eliges entre los candidatos (con portada y % de confianza) o buscas por nombre. Con `BIBLIOTECA_BGG_TOKEN`, **BoardGameGeek** añade diseñadores, editorial, duración, descripción y categorías, permite buscar por nombre y activa **Completar metadatos** en la ficha del juego.
 - **Videojuegos:** se escanea el código de barras y la ficha se completa a mano (no hay búsqueda automática de metadatos).
+
+## Tarea semanal
+
+En **⚙ → Datos y copias → Tarea semanal** se elige un día y una hora (por defecto, el
+lunes a las 06:00) para que el servidor haga solo, una vez a la semana:
+
+- **Completar toda la librería:** lo mismo que el botón de *Metadatos y portadas*.
+- **Buscar próximos lanzamientos:** lo mismo que el botón de *Próximos lanzamientos*
+  (necesita `BIBLIOTECA_HARDCOVER_TOKEN`).
+
+Se ve cuándo será la próxima y el resultado de la última. *Ejecutar ahora* la lanza en el
+momento. Si el servidor está apagado a la hora elegida, esa semana se salta.

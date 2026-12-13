@@ -15,6 +15,7 @@ imagen; solo se borra con `docker compose down -v`.
 
 | Copia | Base de datos | Portadas | Para qué |
 |---|---|---|---|
+| **⚙ → Datos y copias → Copia completa (ZIP)** | ✔ | ✔ | Guardarla fuera del servidor o llevarla a otro |
 | Copia diaria automática (sin Docker) | ✔ | — | Volver a un día concreto |
 | Copia del volumen o del LXC entero | ✔ | ✔ | Restaurar todo o llevarlo a otro servidor |
 | **⚙ → Datos y copias → Exportar JSON** | Casi todo | — | Pasar los datos a otra instalación |
@@ -23,6 +24,28 @@ imagen; solo se borra con `docker compose down -v`.
 **Exportar JSON / CSV no incluye las imágenes de las portadas**, solo su ruta
 (`/covers/…`): en otra instalación esos libros se verían sin portada. Tampoco guarda el id
 de Hardcover de cada serie ni los libros de Calibre-Web descartados.
+
+## Copia completa (ZIP)
+
+**⚙ → Datos y copias → Copia completa (ZIP)** descarga `biblioteca-completa-AAAA-MM-DD.zip`
+con la base de datos (copiada en caliente, coherente aunque la web esté en uso), todas las
+portadas (`covers/`) y un `LEEME.txt`. También se puede descargar desde la terminal:
+
+```bash
+curl -o biblioteca-completa.zip http://servidor:8000/api/backup.zip
+```
+
+Para restaurarla, con el servidor parado, descomprime el ZIP en la carpeta de datos
+sustituyendo `biblioteca.db` y `covers/`, y borra `biblioteca.db-wal` y `biblioteca.db-shm`:
+
+```bash
+systemctl stop biblioteca
+cd /var/lib/biblioteca
+unzip -o /ruta/biblioteca-completa-AAAA-MM-DD.zip -x LEEME.txt
+rm -f biblioteca.db-wal biblioteca.db-shm
+chown -R biblioteca: /var/lib/biblioteca
+systemctl start biblioteca
+```
 
 ## Copia diaria automática (instalación sin Docker)
 

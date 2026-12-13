@@ -3,7 +3,10 @@
     python3 -m unittest discover -s tests -v
 """
 import base64
+import io
 import json
+import zipfile
+from datetime import datetime
 import sqlite3
 import sys
 import tempfile
@@ -318,7 +321,7 @@ class TestApi(Base):
     """Servidor HTTP real en un puerto libre."""
 
     def arrancar(self, credenciales=None):
-        handler = type("H", (server.Handler,), {"routes": server.build_routes(self.db),
+        handler = type("H", (server.Handler,), {"routes": server.build_routes(self.db), "db": self.db,
                                                "covers_dir": self.db.covers_dir,
                                                "credentials": credenciales,
                                                "log_message": lambda *a: None})
@@ -380,12 +383,98 @@ class TestApi(Base):
             self.assertIn("/" + icono["src"], server.STATIC_FILES)
             self.assertTrue((raiz / icono["src"]).is_file(), icono["src"])
 
+    def test_copia_completa_en_zip(self):
+        self.libro(title="Dune")
+        portada = self.db.upload_cover({"data": base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 50).decode()})["cover"]
+        (self.db.covers_dir / "no-es-portada.txt").write_text("x")
+        self.arrancar()
+        with urllib.request.urlopen(self.url + "/api/backup.zip", timeout=10) as r:
+            self.assertEqual(r.headers["Content-Type"], "application/zip")
+            self.assertIn("biblioteca-completa-", r.headers["Content-Disposition"])
+            z = zipfile.ZipFile(io.BytesIO(r.read()))
+        nombres = set(z.namelist())
+        self.assertEqual(nombres, {"biblioteca.db", "LEEME.txt", "covers/" + portada.rsplit("/", 1)[1]})
+        with tempfile.TemporaryDirectory() as d:
+            z.extract("biblioteca.db", d)
+            copia = sqlite3.connect(Path(d) / "biblioteca.db")
+            self.assertEqual(copia.execute("SELECT title FROM items").fetchall(), [("Dune",)])
+            self.assertEqual(copia.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            copia.close()
+
+    def test_tarea_semanal_por_la_api(self):
+        self.arrancar()
+        st, cfg = self.pedir("PUT", "/api/weekly", {"day": 6, "time": "7:30", "upcoming": False})
+        self.assertEqual((st, cfg["day"], cfg["time"], cfg["upcoming"], cfg["metadata"]), (200, 6, "07:30", False, True))
+        self.assertEqual(datetime.fromisoformat(cfg["next"]).weekday(), 6)
+        self.assertEqual(self.pedir("PUT", "/api/weekly", {"time": "25:00"})[0], 400)
+        self.assertEqual(self.pedir("PUT", "/api/weekly", {"day": 7})[0], 400)
+        self.assertEqual(self.pedir("GET", "/api/weekly")[1]["time"], "07:30")   # se guardó
+
     def test_con_contrasena(self):
         self.arrancar(("ana", "secreta"))
         self.assertEqual(self.pedir("GET", "/api/health")[0], 200)     # el healthcheck no la pide
         self.assertEqual(self.pedir("GET", "/api/state")[0], 401)
         self.assertEqual(self.pedir("GET", "/api/state", auth="ana:mala")[0], 401)
         self.assertEqual(self.pedir("GET", "/api/state", auth="ana:secreta")[0], 200)
+
+
+
+class Trabajo:
+    """MetadataJob/UpcomingJob falsos: terminan al momento."""
+
+    def __init__(self, st, configurado=True, error=None):
+        self.st, self.error, self.iniciado = st, error, 0
+        self.hc = type("HC", (), {"configured": lambda self: configurado})()
+
+    def start(self):
+        if self.error:
+            raise ApiError(409, self.error)
+        self.iniciado += 1
+
+    def status(self):
+        return {"running": False, **self.st}
+
+
+class TestTareaSemanal(Base):
+    def tarea(self, ahora, meta_error=None):
+        self.ahora = ahora
+        self.meta = Trabajo({"done": 10, "updated": 3, "covers": 2}, error=meta_error)
+        self.lanz = Trabajo({"found": 4})
+        return server.WeeklyTask(self.db, self.meta, self.lanz, clock=lambda: self.ahora)
+
+    def test_proxima_ejecucion(self):
+        t = self.tarea(datetime(2026, 12, 13, 12, 0))          # domingo
+        self.assertEqual(t.next_run(), datetime(2026, 12, 14, 6, 0))   # por defecto, lunes a las 06:00
+        t.save({"day": 6, "time": "18:00"})
+        self.assertEqual(t.next_run(), datetime(2026, 12, 13, 18, 0))  # hoy mismo, más tarde
+        t.save({"time": "09:00"})
+        self.assertEqual(t.next_run(), datetime(2026, 12, 20, 9, 0))   # ya pasó: la semana que viene
+        t.save({"enabled": False})
+        self.assertIsNone(t.next_run())
+
+    def test_se_lanza_al_cruzar_la_hora(self):
+        t = self.tarea(datetime(2026, 12, 14, 5, 59, 50))
+        self.assertFalse(t.due(datetime(2026, 12, 14, 5, 59, 0), datetime(2026, 12, 14, 5, 59, 50)))
+        self.assertTrue(t.due(datetime(2026, 12, 14, 5, 59, 50), datetime(2026, 12, 14, 6, 0, 20)))
+        self.assertFalse(t.due(datetime(2026, 12, 14, 6, 0, 20), datetime(2026, 12, 14, 6, 0, 50)))
+        # al arrancar después de la hora no se recupera
+        self.assertFalse(t.due(datetime(2026, 12, 14, 9, 0), datetime(2026, 12, 14, 9, 0, 30)))
+
+    def test_ejecuta_y_guarda_el_resultado(self):
+        t = self.tarea(datetime(2026, 12, 14, 6, 0))
+        silencio(t.run)
+        self.assertEqual((self.meta.iniciado, self.lanz.iniciado), (1, 1))
+        last = t.status()["last"]
+        self.assertEqual(last["at"], "2026-12-14T06:00")
+        self.assertIn("10 libros revisados, 3 actualizados", last["result"])
+        self.assertIn("4 encontrados", last["result"])
+
+    def test_solo_lo_elegido_y_errores(self):
+        t = self.tarea(datetime(2026, 12, 14, 6, 0), meta_error="Ya hay una búsqueda en marcha")
+        t.save({"upcoming": False})
+        silencio(t.run)
+        self.assertEqual(self.lanz.iniciado, 0)
+        self.assertEqual(t.status()["last"]["result"], "Metadatos: Ya hay una búsqueda en marcha")
 
 
 if __name__ == "__main__":

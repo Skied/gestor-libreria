@@ -26,6 +26,7 @@ curl -u usuario:contraseña http://servidor:8000/api/state
 
 | Método | Ruta | Descripción |
 |---|---|---|
+| GET | `/api/backup.zip` | Copia completa: base de datos y portadas en un ZIP |
 | GET | `/api/export` | Exportación completa en JSON (sin las imágenes de las portadas) |
 | POST | `/api/import` | **Sustituye todo** con un JSON exportado |
 | POST | `/api/reset` | Sustituye todo por los datos de ejemplo |
@@ -52,6 +53,10 @@ Cada una tiene `GET` (estado y progreso), `POST` (empezar) y `POST …/cancel` (
 | `/api/upcoming/scan` | Buscar próximos lanzamientos en Hardcover |
 | `/api/series/check` | Comprobar series completas en Hardcover (sin `cancel`) |
 | `/api/calibre/sync` | Revisar Calibre-Web (catálogo OPDS) |
+
+La **tarea semanal** se configura con `GET` / `PUT /api/weekly`
+(`{enabled, day, time, metadata, upcoming}`, con `day` de 0 = lunes a 6 = domingo y
+`time` en `HH:MM`) y se lanza a mano con `POST /api/weekly/run`.
 
 Para Calibre-Web, además: `POST /api/calibre/import` añade los libros elegidos,
 `POST /api/calibre/ignore` los descarta y `POST /api/calibre/unignore` vuelve a proponer

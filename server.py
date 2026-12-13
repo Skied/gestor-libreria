@@ -17,13 +17,16 @@ import hmac
 import json
 import os
 import re
+import shutil
 import signal
 import sqlite3
+import tempfile
 import threading
 import time
 import unicodedata
 import uuid
-from datetime import date
+import zipfile
+from datetime import date, datetime, timedelta
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -138,6 +141,11 @@ CREATE TABLE IF NOT EXISTS loans (
 );
 CREATE INDEX IF NOT EXISTS idx_loans_item ON loans(item_id);
 CREATE INDEX IF NOT EXISTS idx_loans_patron ON loans(patron_id);
+-- ajustes del servidor (p. ej. la tarea semanal), en JSON; no se exportan ni se borran
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 """
 
 # JSON (camelCase) <-> columna SQL
@@ -170,6 +178,15 @@ COLLECTION_COLS = {"id": "id", "name": "name", "type": "type", "created": "creat
 UPCOMING_COLS = {"id": "id", "seriesKey": "series_key", "seriesName": "series_name", "hcSeries": "hc_series",
                  "position": "position", "title": "title", "creators": "creators", "releaseDate": "release_date",
                  "cover": "cover", "description": "description", "pages": "pages", "state": "state", "found": "found"}
+
+
+BACKUP_README = """Copia completa de BBV Collection: base de datos y portadas.
+
+Para restaurarla, con el servidor parado, copia el contenido de este ZIP en la carpeta
+de datos (la de biblioteca.db: /var/lib/biblioteca sin Docker, /data en el volumen de
+Docker), sustituyendo biblioteca.db y la carpeta covers/, y borra biblioteca.db-wal y
+biblioteca.db-shm si existen. Ver docs/datos-y-copias.md.
+"""
 
 
 class ApiError(Exception):
@@ -687,6 +704,39 @@ class Database:
             if not c.execute(f"UPDATE loans SET {', '.join(sets)} WHERE id = ?", params + [id_]).rowcount:
                 raise ApiError(HTTPStatus.NOT_FOUND, "No encontrado")
         return self.get("loans", LOAN_COLS, id_)
+
+    # -------------------------------------------------------------- ajustes
+    def setting(self, key, default=None):
+        rows = self.read("SELECT value FROM settings WHERE key = ?", (key,))
+        try:
+            return json.loads(rows[0]["value"]) if rows else default
+        except ValueError:
+            return default
+
+    def set_setting(self, key, value):
+        with self.tx() as c:
+            c.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                      (key, json.dumps(value, ensure_ascii=False)))
+
+    # -------------------------------------------------------------- copia completa
+    def backup_zip(self, dest):
+        """Escribe en `dest` (ruta o archivo abierto en binario) un ZIP con la base de
+        datos (copia en caliente, coherente) y todas las portadas guardadas."""
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "biblioteca.db"
+            out = sqlite3.connect(copy)
+            try:
+                with self.lock:
+                    self.conn.backup(out)
+            finally:
+                out.close()
+            with zipfile.ZipFile(dest, "w") as z:
+                z.write(copy, "biblioteca.db", compress_type=zipfile.ZIP_DEFLATED)
+                if self.covers_dir.is_dir():
+                    for f in sorted(self.covers_dir.iterdir()):
+                        if metadata.COVER_RE.match(f.name):   # las imágenes ya van comprimidas
+                            z.write(f, "covers/" + f.name, compress_type=zipfile.ZIP_STORED)
+                z.writestr("LEEME.txt", BACKUP_README, compress_type=zipfile.ZIP_DEFLATED)
 
     # -------------------------------------------------------------- import / reset
     def _wipe(self, c):
@@ -1431,7 +1481,132 @@ class CalibreJob:
 
 
 # ------------------------------------------------------------------ HTTP
-def build_routes(db):
+# ------------------------------------------------------------------ tarea semanal
+DAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+
+
+class WeeklyTask:
+    """Una vez a la semana, en el día y la hora elegidos en Ajustes, completa los metadatos
+    de la librería y busca los próximos lanzamientos (lo mismo que sus botones). Si el
+    servidor está apagado a esa hora, esa semana no se recupera."""
+    KEY, LAST_KEY = "weekly_task", "weekly_task_last"
+    DEFAULT = {"enabled": True, "day": 0, "time": "06:00", "metadata": True, "upcoming": True}
+    CHECK = 30      # segundos entre comprobaciones de la hora
+    WAIT = 5        # segundos entre comprobaciones de si ha terminado cada búsqueda
+
+    def __init__(self, db, metadata_job, upcoming_job, clock=datetime.now):
+        self.db, self.meta, self.upcoming, self.clock = db, metadata_job, upcoming_job, clock
+        self.running = threading.Event()
+
+    def config(self):
+        stored = self.db.setting(self.KEY) or {}
+        return {k: stored.get(k, v) for k, v in self.DEFAULT.items()}
+
+    def save(self, data):
+        cfg = self.config()
+        for k in ("enabled", "metadata", "upcoming"):
+            if k in data:
+                cfg[k] = truthy(data[k])
+        if "day" in data:
+            try:
+                cfg["day"] = int(data["day"])
+            except (TypeError, ValueError):
+                cfg["day"] = -1
+            if not 0 <= cfg["day"] <= 6:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Día de la semana no válido")
+        if "time" in data:
+            if not parse_hhmm(data["time"]):
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Hora no válida (HH:MM)")
+            cfg["time"] = parse_hhmm(data["time"]).strftime("%H:%M")
+        self.db.set_setting(self.KEY, cfg)
+        return self.status()
+
+    def next_run(self, now=None):
+        """Próxima ejecución después de `now` (None si está desactivada)."""
+        cfg = self.config()
+        if not cfg["enabled"]:
+            return None
+        now = now or self.clock()
+        t = parse_hhmm(cfg["time"])
+        day = (now + timedelta(days=(cfg["day"] - now.weekday()) % 7)).date()
+        when = datetime.combine(day, t)
+        return when if when > now else when + timedelta(days=7)
+
+    def due(self, before, now):
+        """True si la hora elegida cae en (before, now]: se ejecuta una vez al cruzarla."""
+        nxt = self.next_run(before)
+        return nxt is not None and nxt <= now
+
+    def status(self):
+        nxt = self.next_run()
+        return {**self.config(), "next": nxt.isoformat(timespec="minutes") if nxt else "",
+                "last": self.db.setting(self.LAST_KEY) or {}, "running": self.running.is_set(),
+                "upcomingConfigured": self.upcoming.hc.configured()}
+
+    def _wait(self, job):
+        while job.status()["running"]:
+            time.sleep(self.WAIT)
+        return job.status()
+
+    def run(self, reason="programada"):
+        """Ejecuta las búsquedas elegidas, una detrás de otra, y guarda el resultado."""
+        if self.running.is_set():
+            return
+        self.running.set()
+        cfg, parts = self.config(), []
+        started = self.clock().isoformat(timespec="minutes")
+        try:
+            print(f"Tarea semanal ({reason}): empieza", flush=True)
+            if cfg["metadata"]:
+                try:
+                    self.meta.start()
+                    st = self._wait(self.meta)
+                    parts.append(f"Metadatos: {st['done']} libros revisados, {st['updated']} actualizados, "
+                                 f"{st['covers']} portadas")
+                except ApiError as e:
+                    parts.append(f"Metadatos: {e.message}")
+            if cfg["upcoming"]:
+                try:
+                    self.upcoming.start()
+                    st = self._wait(self.upcoming)
+                    parts.append(f"Próximos lanzamientos: {st['found']} encontrados")
+                except ApiError as e:
+                    parts.append(f"Próximos lanzamientos: {e.message}")
+        except Exception as e:  # noqa: BLE001 — que un fallo no pare la tarea de las semanas siguientes
+            parts.append(f"Error: {e}")
+        finally:
+            result = " · ".join(parts) or "No había nada elegido"
+            self.db.set_setting(self.LAST_KEY, {"at": started, "reason": reason, "result": result})
+            print(f"Tarea semanal: {result}", flush=True)
+            self.running.clear()
+
+    def run_now(self):
+        if self.running.is_set():
+            raise ApiError(HTTPStatus.CONFLICT, "La tarea semanal ya está en marcha")
+        threading.Thread(target=self.run, args=("a mano",), daemon=True, name="semanal").start()
+        return {**self.status(), "running": True}
+
+    def loop(self):
+        before = self.clock()
+        while True:
+            time.sleep(self.CHECK)
+            now = self.clock()
+            if self.due(before, now):
+                self.run()
+            before = max(now, self.clock())   # si la tarea tardó, no se repite al terminar
+
+    def start(self):
+        threading.Thread(target=self.loop, daemon=True, name="programador").start()
+
+
+def parse_hhmm(v):
+    m = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*", str(v or ""))
+    if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+        return None
+    return datetime.strptime(f"{m.group(1)}:{m.group(2)}", "%H:%M").time()
+
+
+def build_routes(db, start_tasks=False):
     R = []
 
     def route(method, pattern):
@@ -1487,6 +1662,12 @@ def build_routes(db):
     route("POST", "/calibre/import")(lambda body: cal.add(body))
     route("POST", "/calibre/ignore")(lambda body: cal.ignore(body))
     route("POST", "/calibre/unignore")(lambda body: cal.unignore())
+    weekly = WeeklyTask(db, job, upcoming)
+    route("GET", "/weekly")(lambda body: weekly.status())
+    route("PUT", "/weekly")(lambda body: weekly.save(body))
+    route("POST", "/weekly/run")(lambda body: weekly.run_now())
+    if start_tasks:
+        weekly.start()
     route("POST", "/reset")(lambda body: db.reset())
     route("POST", "/wipe")(lambda body: db.wipe())
     return R
@@ -1494,6 +1675,7 @@ def build_routes(db):
 
 class Handler(SimpleHTTPRequestHandler):
     routes = []
+    db = None           # para la copia completa (/api/backup.zip)
     credentials = None  # (usuario, contraseña) o None si no hay autenticación
     covers_dir = None
     server_version = "Biblioteca"
@@ -1580,6 +1762,28 @@ class Handler(SimpleHTTPRequestHandler):
         self.path = "/" + STATIC_FILES[path]
         return True
 
+    def _backup(self):
+        """Copia completa (base de datos y portadas) para descargar."""
+        try:
+            with tempfile.TemporaryFile() as f:
+                self.db.backup_zip(f)
+                size = f.tell()
+                f.seek(0)
+                self._status = 200
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition",
+                                 f'attachment; filename="biblioteca-completa-{date.today().isoformat()}.zip"')
+                self.send_header("Content-Length", str(size))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                shutil.copyfileobj(f, self.wfile)
+        except (BrokenPipeError, ConnectionResetError):
+            pass                # se canceló la descarga
+        except Exception as e:  # noqa: BLE001
+            self.log_error("Error al crear la copia: %r", e)
+            self.send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "No se pudo crear la copia"})
+
     def _cover(self):
         name = self.path.split("?", 1)[0][len("/covers/"):]
         path = Path(self.covers_dir) / name if self.covers_dir and metadata.COVER_RE.match(name) else None
@@ -1597,6 +1801,8 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if not self.authorized():
             return
+        if self.path.split("?", 1)[0] == "/api/backup.zip":
+            return self._backup()
         if self.path.startswith("/api/"):
             return self.handle_api("GET")
         if self.path.startswith("/covers/"):
@@ -1646,7 +1852,8 @@ def main():
 
     Path(args.db).parent.mkdir(parents=True, exist_ok=True)
     db = Database(args.db)
-    Handler.routes = build_routes(db)
+    Handler.routes = build_routes(db, start_tasks=True)
+    Handler.db = db
     Handler.covers_dir = db.covers_dir
     configured = [s.name for s in metadata.sources_from_env() if s.configured()]
     print("Metadatos: " + " → ".join(configured), flush=True)

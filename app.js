@@ -2449,6 +2449,48 @@
     poll();
   }
 
+  // Ajustes → «Tarea semanal»: completar metadatos y buscar lanzamientos (server.py, WeeklyTask)
+  const DAYS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+  let weeklyPoll = null;
+  async function renderWeekly(root) {
+    clearTimeout(weeklyPoll);
+    const box = $('#weeklyBody', root);
+    if (!box) return;
+    let st;
+    try { st = await api('GET', '/weekly'); } catch (e) { box.innerHTML = '<p class="overdue">No se pudo consultar el servidor.</p>'; return; }
+    if (!$('#weeklyBody', root)) return;
+    const when = (iso) => iso ? `${DAYS[(new Date(iso).getDay() + 6) % 7]} ${fmtDate(iso)} a las ${esc(iso.slice(11, 16))}` : '';
+    box.innerHTML = `
+      <form id="weeklyForm" class="weekly-form">
+        <label class="switch"><input type="checkbox" name="enabled" ${st.enabled ? 'checked' : ''}><i></i><b>Activada</b></label>
+        <div class="weekly-when">
+          <label><span class="field-lbl">Día</span><select name="day">${DAYS.map((d, i) => `<option value="${i}" ${st.day === i ? 'selected' : ''}>${d}</option>`).join('')}</select></label>
+          <label><span class="field-lbl">Hora</span><input class="input" type="time" name="time" value="${esc(st.time)}" required></label>
+        </div>
+        <label class="check-row"><input type="checkbox" name="metadata" ${st.metadata ? 'checked' : ''}><span>Completar toda la librería (metadatos y portadas)</span></label>
+        <label class="check-row"><input type="checkbox" name="upcoming" ${st.upcoming ? 'checked' : ''}><span>Buscar próximos lanzamientos${st.upcomingConfigured ? '' : ' <span class="overdue">(falta <code>BIBLIOTECA_HARDCOVER_TOKEN</code>)</span>'}</span></label>
+        <div class="detail-actions" style="margin-top:4px">
+          <button class="btn">Guardar</button>
+          <button type="button" class="btn secondary" id="weeklyRun" ${st.running ? 'disabled' : ''}>${st.running ? 'En marcha…' : 'Ejecutar ahora'}</button>
+        </div>
+      </form>
+      <p class="muted" style="margin:10px 0 0">${st.enabled && st.next ? `Próxima: <b>${when(st.next)}</b>` : 'Desactivada.'}</p>
+      ${st.last && st.last.at ? `<p class="muted" style="margin:4px 0 0">Última (${esc(st.last.reason || 'programada')}): ${when(st.last.at)} · ${esc(st.last.result || '')}</p>` : ''}`;
+    $('#weeklyForm', root).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      await api('PUT', '/weekly', { enabled: f.enabled.checked, day: +f.day.value, time: f.time.value, metadata: f.metadata.checked, upcoming: f.upcoming.checked });
+      toast('Tarea semanal guardada');
+      renderWeekly(root);
+    };
+    $('#weeklyRun', root).onclick = async () => {
+      await api('POST', '/weekly/run');
+      toast('Tarea semanal en marcha: el progreso se ve en cada apartado');
+      renderWeekly(root);
+    };
+    if (st.running) weeklyPoll = setTimeout(() => renderWeekly(root), 5000);
+  }
+
   // Ajustes → Calibre-Web: revisar su catálogo (OPDS) y añadir los libros que faltan
   let calibrePoll = null;
   async function renderCalibre(root) {
@@ -2526,9 +2568,10 @@
       <div class="two-col">
         <div class="card">
           <h2>Copia de seguridad</h2>
-          <p class="muted">Los datos de los tres grupos se guardan en la base de datos SQLite del servidor (<code>biblioteca.db</code>). Exporta una copia para llevártelos a otro equipo.</p>
+          <p class="muted">Los datos de los tres grupos se guardan en la base de datos SQLite del servidor (<code>biblioteca.db</code>). La <b>copia completa</b> lleva la base de datos y todas las portadas; el JSON y el CSV, solo los datos (sin las imágenes).</p>
           <div class="detail-actions">
-            <button class="btn" id="expJson">Exportar JSON</button>
+            <a class="btn" href="api/backup.zip" download title="Base de datos y portadas en un ZIP"><i class="ic ic-save"></i> Copia completa (ZIP)</a>
+            <button class="btn secondary" id="expJson">Exportar JSON</button>
             <button class="btn secondary" id="expCsv">Exportar todo a CSV</button>
             <label class="btn secondary">Importar JSON<input type="file" id="impJson" accept=".json,application/json" hidden></label>
           </div>
@@ -2549,6 +2592,11 @@
           <div class="detail-actions" style="margin-top:0"><button class="btn" id="bulkGo">Completar toda la librería</button><button class="btn secondary" id="bulkStop" hidden>Detener</button></div>
           <div id="bulkStatus" style="margin-top:12px"></div>
         </div>
+        <div class="card" style="grid-column:1 / -1">
+          <h2>Tarea semanal</h2>
+          <p class="muted">Una vez a la semana completa los metadatos de la librería y busca los próximos lanzamientos, sin tener que lanzarlo a mano. Si el servidor está apagado a esa hora, esa semana se salta.</p>
+          <div id="weeklyBody"><p class="muted">Cargando…</p></div>
+        </div>
         <div class="card" style="grid-column:1 / -1" id="calibreCard">
           <h2>Calibre-Web</h2>
           <div id="calibreBody"><p class="muted">Cargando…</p></div>
@@ -2568,6 +2616,7 @@
       await reload(); save(); toast(msg);
     };
     renderBulk(root);
+    renderWeekly(root);
     renderCalibre(root);
     $('#expJson', root).onclick = async () => download(`biblioteca-${today()}.json`, JSON.stringify(await api('GET', '/export'), null, 2), 'application/json');
     $('#expCsv', root).onclick = () => download(`biblioteca-${today()}.csv`, toCsv(state.items), 'text/csv');

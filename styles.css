@@ -756,3 +756,8 @@ details.card .gap { box-shadow: none; padding: 4px 0; }
 #modalBody.swipe-prev { animation: swipe-in-prev .2s ease-out; }
 #modalBody.swipe-edge { animation: swipe-edge .3s ease-out; }
 @media (prefers-reduced-motion: reduce) { #modalBody.swipe-next, #modalBody.swipe-prev, #modalBody.swipe-edge { animation: none; } }
+
+/* Ajustes → Tarea semanal */
+.weekly-form { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.weekly-when { display: flex; gap: 12px; flex-wrap: wrap; }
+.weekly-when select, .weekly-when .input { min-width: 140px; }
