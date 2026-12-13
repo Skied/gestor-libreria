@@ -5,7 +5,10 @@ azul marino (styles.css).
 Uso: python3 herramientas/generar-iconos.py   (requiere Pillow; escribe en la raíz del repo)
 - logo.png: el logo de la cabecera, con fondo transparente para que quede sobre la barra.
 - favicon.ico (16, 32, 48 y 64 px) y apple-touch-icon.png (180 px): el logo sobre un cuadrado
-  azul marino."""
+  azul marino.
+- icon-192.png e icon-512.png: los de la app instalada (manifest.webmanifest).
+- icon-maskable-512.png: el de Android, que lo recorta en círculo u otras formas; el logo va
+  dentro de la zona segura (el 80 % central)."""
 from pathlib import Path
 from PIL import Image, ImageDraw
 
@@ -51,3 +54,6 @@ if __name__ == "__main__":
     sizes = (16, 32, 48, 64)
     imgs = [icon(s, pad=.03 if s < 32 else .06) for s in sizes]
     imgs[-1].save(out / "favicon.ico", sizes=[(s, s) for s in sizes], append_images=imgs[:-1])
+    for size in (192, 512):
+        icon(size, rounded=False, pad=.1).convert("RGB").save(out / f"icon-{size}.png", optimize=True)
+    icon(512, rounded=False, pad=.22).convert("RGB").save(out / "icon-maskable-512.png", optimize=True)

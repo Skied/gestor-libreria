@@ -35,7 +35,9 @@ import metadata
 ROOT = Path(__file__).resolve().parent
 STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/styles.css": "styles.css",
                 "/favicon.ico": "favicon.ico", "/apple-touch-icon.png": "apple-touch-icon.png",
-                "/logo.png": "logo.png"}
+                "/logo.png": "logo.png", "/manifest.webmanifest": "manifest.webmanifest", "/sw.js": "sw.js",
+                "/icon-192.png": "icon-192.png", "/icon-512.png": "icon-512.png",
+                "/icon-maskable-512.png": "icon-maskable-512.png"}
 MAX_BODY = 20 * 1024 * 1024
 MAX_COLLECTIONS = 100
 

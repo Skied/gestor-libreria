@@ -14,7 +14,8 @@ apt install python3
 useradd --system --home-dir /var/lib/biblioteca --shell /usr/sbin/nologin biblioteca
 mkdir -p /opt/biblioteca /var/lib/biblioteca && chown biblioteca: /var/lib/biblioteca
 cp server.py metadata.py boardgames.py calibre_opds.py index.html app.js styles.css \
-   favicon.ico apple-touch-icon.png logo.png despliegue/copia-biblioteca.py /opt/biblioteca/
+   favicon.ico apple-touch-icon.png logo.png manifest.webmanifest sw.js icon-*.png \
+   despliegue/copia-biblioteca.py /opt/biblioteca/
 cp despliegue/biblioteca.service despliegue/biblioteca-copia.service \
    despliegue/biblioteca-copia.timer /etc/systemd/system/
 # opcional: claves de metadatos y Calibre-Web (formato de .env.example), solo legible por root
@@ -38,6 +39,18 @@ datos no se tocan.
 ```bash
 despliegue/actualizar-lxc.sh root@IP-DE-PROXMOX ID-DEL-LXC
 ```
+
+Antes de copiar nada guarda la versión instalada en `/opt/biblioteca-anterior`. Si la
+nueva da problemas, vuelve a la anterior con:
+
+```bash
+despliegue/actualizar-lxc.sh --volver root@IP-DE-PROXMOX ID-DEL-LXC
+```
+
+`--volver` intercambia las dos versiones: ejecutarlo otra vez deshace la vuelta atrás.
+Los datos no se tocan, pero si la versión nueva ya actualizó la base de datos, la anterior
+podría no entenderla: en ese caso restaura también una
+[copia de la base de datos](datos-y-copias.md#restaurar-una-copia).
 
 Si añades un fichero nuevo a la app, añádelo también a la lista `FILES` del script.
 

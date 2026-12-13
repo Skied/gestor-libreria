@@ -361,6 +361,25 @@ class TestApi(Base):
         st, _ = self.pedir("GET", "/api/items/no-existe")
         self.assertIn(st, (404, 405))
 
+    def test_ficheros_de_la_web(self):
+        self.arrancar()
+        for ruta, tipo in (("/", "text/html"), ("/sw.js", "javascript"),
+                           ("/manifest.webmanifest", "application/manifest+json"), ("/icon-512.png", "image/png")):
+            with urllib.request.urlopen(self.url + ruta, timeout=5) as r:
+                self.assertIn(tipo, r.headers["Content-Type"], ruta)
+                self.assertEqual(r.headers["Cache-Control"], "no-cache", ruta)   # siempre la última versión
+        for ruta in ("/server.py", "/data/biblioteca.db", "/../server.py", "/.env"):
+            with self.assertRaises(urllib.error.HTTPError, msg=ruta) as e:
+                urllib.request.urlopen(self.url + ruta, timeout=5)
+            self.assertEqual(e.exception.code, 404, ruta)
+
+    def test_el_manifiesto_apunta_a_iconos_que_existen(self):
+        raiz = Path(server.__file__).resolve().parent
+        man = json.loads((raiz / "manifest.webmanifest").read_text(encoding="utf-8"))
+        for icono in man["icons"]:
+            self.assertIn("/" + icono["src"], server.STATIC_FILES)
+            self.assertTrue((raiz / icono["src"]).is_file(), icono["src"])
+
     def test_con_contrasena(self):
         self.arrancar(("ana", "secreta"))
         self.assertEqual(self.pedir("GET", "/api/health")[0], 200)     # el healthcheck no la pide

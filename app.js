@@ -168,6 +168,8 @@
       toast('Sin conexión con el servidor');
       throw e;
     }
+    // sin conexión, el service worker (sw.js) responde /state con la última copia guardada
+    if (r.headers.get('X-Biblioteca-Cache')) toast('Sin conexión: se muestra la última copia (solo lectura)');
     const data = r.status === 204 ? null : await r.json().catch(() => null);
     if (!r.ok) {
       const msg = data?.error || `Error ${r.status}`;
@@ -2290,14 +2292,14 @@
     const pw = W - L - R, ph = H - TOP - B, slot = pw / 12, bw = Math.min(24, slot * 0.55);
     const scB = niceScale(Math.max(...perMonth.map((l) => l.length))), maxB = scB.max;
     const yB = (v) => TOP + ph - (v / maxB) * ph;
-    const peak = Math.max(...perMonth.map((l) => l.length));
     const barSvg = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Libros leídos por mes en ${year}: ${total} en total">
       ${scB.ticks.map((v) => `<line x1="${L}" x2="${W - R}" y1="${yB(v)}" y2="${yB(v)}" style="stroke:${CHART.grid}" stroke-width="1"/>
         <text x="${L - 6}" y="${yB(v) + 4}" text-anchor="end" class="ax">${v}</text>`).join('')}
       ${perMonth.map((l, m) => {
         const x = L + slot * m + (slot - bw) / 2, h = (l.length / maxB) * ph, y0 = TOP + ph, r = Math.min(4, h);
         const bar = l.length ? `<path d="M${x},${y0} V${y0 - h + r} Q${x},${y0 - h} ${x + r},${y0 - h} H${x + bw - r} Q${x + bw},${y0 - h} ${x + bw},${y0 - h + r} V${y0} Z" fill="${CHART.read}"/>` : '';
-        const label = l.length && l.length === peak ? `<text x="${x + bw / 2}" y="${y0 - h - 6}" text-anchor="middle" class="val">${l.length}</text>` : '';
+        // número de leídos encima de cada barra (los meses sin lecturas no tienen barra)
+        const label = l.length ? `<text x="${x + bw / 2}" y="${y0 - h - 6}" text-anchor="middle" class="val">${l.length}</text>` : '';
         return `${bar}${label}<text x="${L + slot * m + slot / 2}" y="${H - 8}" text-anchor="middle" class="ax">${MONTHS[m]}</text>
           <rect class="hit" x="${L + slot * m}" y="${TOP}" width="${slot}" height="${ph}" data-tip="bar" data-m="${m}" ${l.length ? `data-go="leido" data-period="${year}-${String(m + 1).padStart(2, '0')}"` : ''}/>`;
       }).join('')}
@@ -2606,6 +2608,11 @@
       } catch (e) { return; /* se conserva para reintentar */ }
     }
     try { localStorage.removeItem(LEGACY_KEY); } catch (e) { /* ignorar */ }
+  }
+
+  // app instalable y sin conexión (solo con HTTPS o en localhost)
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    navigator.serviceWorker.register('sw.js').catch(() => { /* sigue funcionando sin él */ });
   }
 
   loadMetaSources();

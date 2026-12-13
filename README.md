@@ -19,6 +19,7 @@ Gestor de catálogo personal para **libros**, **juegos de mesa** y **videojuegos
 - **Préstamos** de libros físicos.
 - **Importación** desde Libib (CSV) y Calibre-Web (OPDS).
 - **Panel** con libros leídos por mes y crecimiento de la biblioteca.
+- **App instalable** en el móvil (con HTTPS), que se puede consultar sin conexión.
 
 <p>
   <img src="docs/capturas/ficha.png" alt="Ficha de un libro" width="49%">

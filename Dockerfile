@@ -12,7 +12,8 @@ RUN useradd --system --uid 1000 --home-dir /app biblioteca \
     && chown biblioteca:biblioteca /data
 
 WORKDIR /app
-COPY --chown=biblioteca:biblioteca server.py metadata.py boardgames.py calibre_opds.py index.html app.js styles.css favicon.ico apple-touch-icon.png logo.png ./
+COPY --chown=biblioteca:biblioteca server.py metadata.py boardgames.py calibre_opds.py index.html app.js styles.css favicon.ico apple-touch-icon.png logo.png \
+     manifest.webmanifest sw.js icon-192.png icon-512.png icon-maskable-512.png ./
 
 USER biblioteca
 VOLUME ["/data"]

@@ -4,6 +4,19 @@
 
 La biblioteca se organiza en tres grupos: **Libros**, **Juegos de mesa** y **Videojuegos**.
 
+## Instalar en el móvil
+
+Si la abres con **HTTPS** (p. ej. detrás de Caddy), se instala como una app más, con su
+icono y a pantalla completa:
+
+- **Android (Chrome):** menú ⋮ → *Instalar aplicación* (o *Añadir a pantalla de inicio*).
+- **iPhone (Safari):** botón Compartir → *Añadir a pantalla de inicio*.
+
+Sin conexión se abre igualmente y muestra la última copia de la biblioteca, **solo para
+consultar**: los cambios necesitan conexión con el servidor. Las portadas que ya has visto
+también se guardan en el móvil. Por HTTP (con la IP y el puerto) funciona como una web
+normal, sin instalarse.
+
 ## Navegación
 
 - **Menú superior:** los tres grupos. A la derecha, la rueda ⚙ abre los ajustes (copias de seguridad y usuarios de préstamo, comunes a todos los grupos).
