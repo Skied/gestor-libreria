@@ -38,10 +38,13 @@ curl -u usuario:contraseña http://servidor:8000/api/state
 |---|---|---|
 | POST | `/api/covers` | Sube una portada: `{data: "<imagen en base64>"}`; devuelve `{cover: "/covers/…"}` |
 | POST | `/api/covers/amazon` | Descarga la portada de un enlace de Amazon: `{link}` |
+| POST | `/api/amazon/share` | Lee lo compartido desde Amazon: `{text}` → `{title, author, search, link, code, isbn, cover}` (`isbn` solo si el código es un ISBN; título, autor y portada de la ficha de Amazon si se puede leer) |
 | GET | `/api/metadata/sources` | Fuentes de metadatos de libros y si están configuradas |
 | POST | `/api/metadata/lookup` | Busca un libro: `{isbn, title, author}` |
 | GET | `/api/boardgames/sources` | GameUPC y BoardGameGeek, y si están configurados |
 | POST | `/api/boardgames/lookup` | Busca un juego de mesa: `{upc}`, `{search}` o `{bggId}` |
+| GET | `/api/videogames/sources` | IGDB y si está configurado |
+| POST | `/api/videogames/lookup` | Busca un videojuego: `{search}` (candidatos), `{igdbId}` (ficha) o `{title}` (completar) |
 
 ## Tareas en segundo plano
 

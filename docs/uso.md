@@ -53,7 +53,18 @@ En lugar de colecciones, los libros tienen cuatro colecciones predefinidas segú
 ## Juegos de mesa y videojuegos
 
 - **Juegos de mesa por código de barras:** al escanear (con la cámara) o escribir el EAN/UPC se consulta **GameUPC**, que lo traduce a un juego de BoardGameGeek. Si el código está verificado se abre la ficha ya rellena; si no, eliges entre los candidatos (con portada y % de confianza) o buscas por nombre. Con `BIBLIOTECA_BGG_TOKEN`, **BoardGameGeek** añade diseñadores, editorial, duración, descripción y categorías, permite buscar por nombre y activa **Completar metadatos** en la ficha del juego.
-- **Videojuegos:** se escanea el código de barras y la ficha se completa a mano (no hay búsqueda automática de metadatos).
+- **Videojuegos por nombre:** en *Añadir ítems → Buscar* se escribe el nombre y se busca en **IGDB**; al elegir uno se abre la ficha con carátula, plataformas (en *Plataforma*: deja solo la tuya), editora, fecha, géneros, descripción (en inglés) y duración en horas (la media de partida rápida de IGDB, la más cercana a la historia principal). En la ficha, **Completar metadatos** hace lo mismo con un juego ya añadido. Necesita `BIBLIOTECA_IGDB_CLIENT_ID` y `BIBLIOTECA_IGDB_CLIENT_SECRET`; sin ellos se añaden a mano. No se busca por código de barras.
+
+## Añadir desde Amazon
+
+En *Añadir ítems → Buscar* de los tres grupos hay un campo **Desde Amazon**. En la app de Amazon, en la ficha del producto, pulsa *Compartir → Copiar* y pégalo ahí (vale también el enlace de la web, largo o corto). Se procesa al pegar:
+
+- Del enlace se saca el código del producto, y de su ficha en Amazon el título, el autor (sin traductores) y la portada. Para buscar en las otras fuentes el título se recorta: sin serie entre paréntesis, plataforma, edición ni «juego de mesa».
+- **Libros:** si el código es un ISBN (libros en papel) se buscan los metadatos por él en las fuentes habituales; si no (Kindle, autopublicados), por título y autor. Se abre la ficha para revisarla antes de guardar.
+- **Videojuegos y juegos de mesa:** se busca el título en IGDB o en BoardGameGeek y eliges el juego; sin esas fuentes configuradas (o con *No es ninguno*) se abre la ficha con el título de Amazon.
+- **Portada:** la de la ficha de Amazon (la de tu edición, en tamaño completo); si no se consigue, la de la otra fuente.
+
+Amazon bloquea con un captcha a los programas que leen sus fichas, pero no a los que generan la vista previa de un enlace (WhatsApp, Facebook…), así que el servidor se presenta como uno de ellos. Si Amazon lo cambia, se usa lo que traiga el texto compartido y, si solo hay enlace, la app pide escribir el nombre.
 
 ## Tarea semanal
 

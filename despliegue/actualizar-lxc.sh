@@ -24,7 +24,7 @@ if [ $VOLVER = 1 ]; then
   exit 0
 fi
 
-FILES=(server.py metadata.py boardgames.py calibre_opds.py index.html app.js styles.css favicon.ico apple-touch-icon.png logo.png
+FILES=(server.py metadata.py boardgames.py videogames.py calibre_opds.py index.html app.js logica.js styles.css favicon.ico apple-touch-icon.png logo.png
        manifest.webmanifest sw.js icon-192.png icon-512.png icon-maskable-512.png)
 TMP=/root/biblioteca-actualizacion
 ssh "$PVE" "mkdir -p $TMP"

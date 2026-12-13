@@ -5,6 +5,8 @@
  * Búsqueda de metadatos de libros por ISBN / palabras clave mediante Open Library. */
 (() => {
   'use strict';
+  // lógica sin DOM (CSV, series…): está en logica.js para poder probarla (tests/logica.test.js)
+  const { STATUSES, norm, parseSeriesOrder, seriesIndex, compareInSeries, parseCsv, csvToItems } = window.Logica;
 
   // ---------------------------------------------------------------- constantes
   const UI_KEY = 'biblioteca.ui.v1';
@@ -45,12 +47,6 @@
   const kindOf = (it) => (BOOK_KINDS[it.bookKind] ? it.bookKind : 'novel');
   const kindTag = (it) => `<span class="ktag k-${kindOf(it)}">${BOOK_KINDS[kindOf(it)]}</span>`;
   const sectionsFor = (g) => (g === 'book' ? BOOK_SECTIONS : SECTIONS);
-  const STATUSES = {
-    notbegun: 'No empezado',
-    inprogress: 'En curso',
-    completed: 'Completado',
-    abandoned: 'Abandonado',
-  };
   const SORTS = {
     title: 'Título',
     creators: 'Creador',
@@ -79,7 +75,6 @@
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const today = () => new Date().toISOString().slice(0, 10);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const norm = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   // misma clave que el servidor: «Crónica  del Asesino» = «cronica del asesino»
   const seriesKeyOf = (name) => norm(name).replace(/\s+/g, ' ').trim();
   const cleanIsbn = (s) => String(s ?? '').replace(/[^0-9Xx]/g, '').toUpperCase();
@@ -670,21 +665,6 @@
       : `<span class="stag ${st.cls}">${st.label}</span>`;
   }
 
-  // Número de orden dentro de la serie al principio del título: «1-Trono de cristal», «2.5 - …»
-  // «Nº en la serie»: 0, 0.5, 8.5, 100.100… hasta 3 cifras enteras y 3 decimales (coma o punto).
-  // Se conserva tal cual se escribe. Devuelve '' si está vacío, null si no es válido.
-  function parseSeriesOrder(v) {
-    const t = String(v ?? '').trim().replace(',', '.');
-    if (!t) return '';
-    const m = t.match(/^(\d{1,3})(\.\d{1,3})?$/);
-    return m ? String(parseInt(m[1], 10)) + (m[2] || '') : null;
-  }
-  const seriesIndex = (it) => {
-    if (it.seriesOrder !== '' && it.seriesOrder != null) return parseFloat(it.seriesOrder);
-    const m = it.title.match(/^\s*(\d+(?:[.,]\d+)?)\s*[-.:)]/); // «1-Trono de cristal»
-    return m ? parseFloat(m[1].replace(',', '.')) : null;
-  };
-
   // Vista «Por serie»: agrupa los libros de la misma serie; los que no tienen
   // serie aparecen solos, con su título como nombre de serie.
   function seriesHtml(list) {
@@ -695,11 +675,7 @@
       groups.get(k).push(it);
     }
     return `<div class="series-list">${[...groups.values()].map((its) => {
-      its.sort((a, b) => {
-        const ia = seriesIndex(a), ib = seriesIndex(b);
-        if (ia !== null && ib !== null && ia !== ib) return ia - ib;
-        return String(a.publishDate).localeCompare(String(b.publishDate)) || a.title.localeCompare(b.title, 'es', { numeric: true });
-      });
+      its.sort(compareInSeries);
       const first = its[0];
       return `<section class="series">
         <div class="series-head"><h3>${esc(first.group || first.title)}</h3>${seriesTag(first, { toggle: true })}
@@ -886,7 +862,7 @@
             ${!readAct ? '' : readAct === 'start' ? '<button class="btn" data-act="read" title="Poner hoy como inicio de lectura"><i class="ic ic-book-open"></i>Empezar</button>'
               : '<button class="btn" data-act="read" title="Poner hoy como fin de lectura"><i class="ic ic-check-circle"></i>Terminado</button>'}
             <button class="btn ${isOwned(it) && !readAct ? '' : 'secondary'}" data-act="edit" title="Editar"><i class="ic ic-pencil"></i>Editar</button>
-            ${it.type === 'book' || it.type === 'boardgame' ? '<button class="btn secondary" data-act="meta" title="Completar metadatos"><i class="ic ic-search"></i>Metadatos</button>' : ''}
+            ${it.type === 'book' || it.type === 'boardgame' || (it.type === 'videogame' && vgConfigured()) ? '<button class="btn secondary" data-act="meta" title="Completar metadatos"><i class="ic ic-search"></i>Metadatos</button>' : ''}
             ${!isOwned(it) ? '' : loan ? '<button class="btn secondary" data-act="return" title="Registrar devolución"><i class="ic ic-download"></i>Devuelto</button>'
               : it.type === 'book' && !it.physical ? '<button class="btn secondary" disabled title="Solo se prestan libros físicos"><i class="ic ic-upload"></i>Prestar</button>'
               : '<button class="btn secondary" data-act="lend" title="Prestar"><i class="ic ic-upload"></i>Prestar</button>'}
@@ -945,6 +921,11 @@
     };
   }
 
+  // fecha con botón para borrarla (el selector de fechas del móvil no tiene «borrar» en iOS)
+  const dateField = (label, name, value) => `<div class="field"><span class="field-lbl">${esc(label)}</span>
+      <div class="date-wrap"><input class="input" type="date" name="${name}" value="${esc(value || '')}">
+      <button type="button" class="btn secondary date-clear" data-for="${name}" title="Borrar la fecha" aria-label="Borrar ${esc(label.toLowerCase())}">✕</button></div></div>`;
+
   function openEditor(it, { isNew = false, onSave } = {}) {
     it = it || { id: uid(), collectionId: currentCollectionId(), type: group(), title: '', creators: '', isbn: '', publisher: '', publishDate: '', length: '', description: '', cover: '', tags: [], status: 'notbegun', rating: 0, notes: '', copies: 1, group: '', added: today(), readStart: '', readEnd: '', seriesComplete: null, physical: false, seriesOrder: '', genres: [], bookKind: group() === 'book' ? addKind : '', owned: true, wishPriority: '', price: '', releaseDate: '' };
     let rating = it.rating || 0;
@@ -959,7 +940,7 @@
           <div class="grid-3" id="wishFields" ${isOwned(it) ? 'hidden' : ''}>
             <label class="field"><span>Prioridad</span><select class="input" name="wishPriority"><option value="">—</option>${Object.entries(WISH_PRIORITIES).map(([k, v]) => `<option value="${k}" ${it.wishPriority === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
             <label class="field"><span>Precio (€)</span><input class="input" name="price" inputmode="decimal" value="${esc(it.price ? String(it.price).replace('.', ',') : '')}" placeholder="p. ej. 18,95"></label>
-            <label class="field"><span>Fecha de salida</span><input class="input" type="date" name="releaseDate" value="${esc(it.releaseDate || '')}"></label>
+            ${dateField('Fecha de salida', 'releaseDate', it.releaseDate)}
           </div>
         </div>
         <div class="grid-2">
@@ -972,8 +953,8 @@
             <small class="muted" style="display:block;margin-top:4px">No = digital. Solo se prestan los físicos.</small></div>
           <label class="field"><span>Tipo de libro</span><select class="input" name="bookKind">${Object.entries(BOOK_KINDS).map(([k, v]) => `<option value="${k}" ${kindOf(it) === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
           <div class="field"><span class="field-lbl">Abandonado</span><label class="switch"><input type="checkbox" name="abandoned" ${it.status === 'abandoned' ? 'checked' : ''}><i></i><b>${it.status === 'abandoned' ? 'Sí' : 'No'}</b></label></div>
-          <label class="field"><span>Inicio de lectura</span><input class="input" type="date" name="readStart" value="${esc(it.readStart)}"></label>
-          <label class="field"><span>Fin de lectura</span><input class="input" type="date" name="readEnd" value="${esc(it.readEnd)}"></label>
+          ${dateField('Inicio de lectura', 'readStart', it.readStart)}
+          ${dateField('Fin de lectura', 'readEnd', it.readEnd)}
         </div>`;
     openModal(`
       <h2>${isNew ? 'Nuevo ítem' : 'Editar ítem'}</h2>
@@ -1121,6 +1102,8 @@
     $('#coverFile').onchange = (e) => onPick(e.target);
     $('#coverCam').onchange = (e) => onPick(e.target);
     $('#cancelEdit').onclick = () => (isNew ? closeModal() : openItem(it.id));
+    // ✕ de las fechas: el selector del móvil no siempre deja borrarlas
+    $$('.date-clear', f).forEach((b) => { b.onclick = () => { const el = f[b.dataset.for]; el.value = ''; el.dispatchEvent(new Event('change')); }; });
     f.onsubmit = async (e) => {
       e.preventDefault();
       const d = Object.fromEntries(new FormData(f));
@@ -1366,15 +1349,19 @@
   async function loadBgSources() { try { bgSources = await api('GET', '/boardgames/sources'); } catch (e) { /* se reintenta luego */ } }
   const bgConfigured = (id) => !!bgSources?.find((x) => x.id === id && x.configured);
   const bgLookup = (q) => api('POST', '/boardgames/lookup', q);
+  // Videojuegos: búsqueda por nombre en IGDB (videogames.py)
+  let vgSources = null;
+  async function loadVgSources() { try { vgSources = await api('GET', '/videogames/sources'); } catch (e) { /* se reintenta luego */ } }
+  const vgConfigured = () => !!vgSources?.find((x) => x.id === 'igdb' && x.configured);
+  const vgLookup = (q) => api('POST', '/videogames/lookup', q);
   const BG_FIELDS = ['title', 'creators', 'publisher', 'publishDate', 'length', 'description', 'cover', 'genres'];
   const bgPick = (d) => Object.fromEntries(BG_FIELDS.filter((k) => (Array.isArray(d[k]) ? d[k].length : d[k])).map((k) => [k, d[k]]));
   const candidatesHtml = (cands) => cands.map((c, i) => `<div class="result">
       ${c.thumb ? `<img class="box" src="${esc(c.thumb)}" alt="" referrerpolicy="no-referrer">` : '<div class="ph box"></div>'}
-      <div class="info"><b>${esc(c.name)}</b><span class="muted">${[c.year ? esc(c.year) : '', c.confidence != null ? `${c.confidence}% de confianza` : '', `<a href="${esc(c.url)}" target="_blank" rel="noopener">BGG ↗</a>`].filter(Boolean).join(' · ')}</span></div>
+      <div class="info"><b>${esc(c.name)}</b><span class="muted">${[c.year ? esc(c.year) : '', c.platforms ? esc(c.platforms) : '', c.confidence != null ? `${c.confidence}% de confianza` : '', `<a href="${esc(c.url)}" target="_blank" rel="noopener">${c.igdbId ? 'IGDB' : 'BGG'} ↗</a>`].filter(Boolean).join(' · ')}</span></div>
       <button class="btn small" type="button" data-cand="${i}">Elegir</button></div>`).join('');
   // Lista de candidatos + caja para buscar por nombre. onChoose(candidato), onSearch(texto)
-  function candidatePicker(box, res, { intro, upc, search, onChoose, onSearch, extra = '' }) {
-    const canSearch = bgConfigured('bgg') || upc;
+  function candidatePicker(box, res, { intro, upc, search, onChoose, onSearch, extra = '', canSearch = bgConfigured('bgg') || upc }) {
     box.innerHTML = `<p class="muted" style="font-size:13px">${sourcesReport(res.sources)}</p>
       ${res.candidates.length ? `<p>${intro}</p><div class="results">${candidatesHtml(res.candidates)}</div>` : `<p>No se ha encontrado ${upc ? `el código <b>${esc(upc)}</b>` : 'ningún juego'}.</p>`}
       ${canSearch ? `<div class="add-row" style="margin-top:14px"><input class="input" id="refineIn" value="${esc(search || '')}" placeholder="¿No está? Escribe el nombre del juego"><button class="btn secondary" type="button" id="refineBtn">Buscar</button></div>`
@@ -1388,6 +1375,38 @@
       ri.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
     }
   }
+
+  // «Desde Amazon»: se pega lo que comparte la app o la web de Amazon (título y enlace).
+  // El servidor saca el código y la portada (la ficha no se puede leer: Amazon la bloquea)
+  // y cada grupo busca el resto por el título en sus fuentes. Ver amazon_share en server.py.
+  const amazonRowHtml = () => `<div class="add-row">
+      <input class="input" id="amzIn" placeholder="Pega aquí lo compartido desde Amazon (título y enlace)" autocomplete="off">
+      <button class="btn secondary" id="amzBtn">Desde Amazon</button></div>`;
+  function bindAmazon(pane, results, onShare) {
+    const inp = $('#amzIn', pane);
+    if (!inp) return;
+    let busy = false;
+    const go = async () => {
+      const text = inp.value.trim();
+      if (!text || busy) return;
+      busy = true;
+      results.innerHTML = '<p class="muted">Leyendo el enlace de Amazon…</p>';
+      let r;
+      try { r = await api('POST', '/amazon/share', { text }); } catch (e) { results.innerHTML = `<p class="overdue">${esc(e.message || 'No se pudo leer el enlace.')}</p>`; return; } finally { busy = false; }
+      inp.value = '';
+      if (!r.search && !r.title && !r.isbn) {     // solo el enlace, sin el nombre del producto
+        results.innerHTML = `<p class="muted">Amazon no dice el nombre del producto (${esc(r.code)}): búscalo escribiendo el nombre.${r.cover ? ' Su portada se usará al elegir.' : ''}</p>`;
+        const kw = $('#kwIn', pane); if (kw) kw.focus();
+        return;
+      }
+      onShare(r);
+    };
+    $('#amzBtn', pane).onclick = go;
+    inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+    inp.addEventListener('paste', () => setTimeout(go, 0));     // al pegar, directamente
+  }
+  // portada y título de Amazon sobre lo encontrado en otra fuente (la portada es la de tu edición)
+  const withAmazon = (data, amz) => (amz ? { ...data, title: data.title || amz.title, cover: amz.cover || data.cover || '' } : data);
 
   function addBoardgamePane(pane) {
     const bgg = bgConfigured('bgg');
@@ -1403,6 +1422,7 @@
         <input class="input" id="kwIn" placeholder="Nombre del juego — p. ej. Catan">
         <button class="btn secondary" id="kwBtn">Buscar</button>
       </div>` : ''}
+      ${amazonRowHtml()}
       <div id="results"></div>`;
     const isbnIn = $('#isbnIn'), kwIn = $('#kwIn'), results = $('#results');
     const openNew = (data, upc) => openEditor({ ...blankFromAdd(), ...bgPick(data), isbn: upc || '' }, { isNew: true, onSave: (it) => { recentlyAdded.unshift(it); renderRecent(); } });
@@ -1410,7 +1430,7 @@
       results.innerHTML = '<p class="muted">Buscando…</p>';
       let res;
       try { res = await bgLookup(q); } catch (e) { results.innerHTML = `<p class="overdue">${esc(e.message || 'No se pudo consultar el servidor.')}</p>`; return; }
-      if (res.bggId) { results.innerHTML = ''; openNew(res.data, q.upc); return; }
+      if (res.bggId) { results.innerHTML = ''; openNew(withAmazon(res.data, q.amazon), q.upc); return; }
       candidatePicker(results, res, {
         intro: q.upc && !q.search ? `GameUPC no está seguro de qué juego es el código <b>${esc(q.upc)}</b>. Elige el tuyo:` : 'Elige el juego:',
         upc: q.upc, search: q.search,
@@ -1420,11 +1440,11 @@
           let data = { title: c.name, publishDate: c.year, cover: c.image };
           try { const r = await bgLookup({ upc: q.upc, bggId: c.bggId }); if (r.data.title) data = r.data; } catch (e) { /* con lo básico */ }
           results.innerHTML = '';
-          openNew(data, q.upc);
+          openNew(withAmazon(data, q.amazon), q.upc);
         },
-        extra: '<p><a href="#" id="manualBg">No es ninguno: añadirlo a mano</a></p>',
+        extra: `<p><a href="#" id="manualBg">No es ninguno: añadirlo ${q.amazon ? 'con los datos de Amazon' : 'a mano'}</a></p>`,
       });
-      $('#manualBg').onclick = (e) => { e.preventDefault(); results.innerHTML = ''; openNew({}, q.upc); };
+      $('#manualBg').onclick = (e) => { e.preventDefault(); results.innerHTML = ''; openNew(withAmazon({}, q.amazon), q.upc); };
     };
     const go = () => {
       const code = cleanIsbn(isbnIn.value);
@@ -1441,10 +1461,58 @@
       $('#kwBtn').onclick = kw;
       kwIn.onkeydown = (e) => { if (e.key === 'Enter') kw(); };
     }
+    bindAmazon(pane, results, (amz) => {
+      if (bgg && (amz.search || amz.title)) run({ search: amz.search || amz.title, amazon: amz });
+      else { results.innerHTML = ''; openNew(withAmazon({}, amz)); }
+    });
+  }
+
+  function addVideogamePane(pane) {
+    const openNew = (data) => openEditor({ ...blankFromAdd(), ...bgPick(data) }, { isNew: true, onSave: (it) => { recentlyAdded.unshift(it); renderRecent(); } });
+    if (!vgConfigured()) {
+      pane.innerHTML = `<p class="muted" style="margin-top:0">Para buscar videojuegos por nombre, configura <code>BIBLIOTECA_IGDB_CLIENT_ID</code> y <code>BIBLIOTECA_IGDB_CLIENT_SECRET</code> en el <code>.env</code> del servidor (ver docs/configuracion.md).</p>
+        ${amazonRowHtml()}
+        <button class="btn" id="vgManual">Añadir a mano</button><div id="results"></div>`;
+      $('#vgManual').onclick = () => openNew({});
+      bindAmazon(pane, $('#results'), (amz) => { $('#results').innerHTML = ''; openNew(withAmazon({}, amz)); });
+      return;
+    }
+    pane.innerHTML = `
+      <p class="muted" style="margin-top:0">Escribe el <b>nombre del juego</b>: se busca en IGDB y, al elegirlo, se abre la ficha con carátula, plataformas, fecha, géneros, descripción y duración.</p>
+      <div class="add-row">
+        <input class="input" id="kwIn" placeholder="Nombre del juego — p. ej. Hades" autofocus>
+        <button class="btn" id="kwBtn">Buscar</button>
+      </div>
+      ${amazonRowHtml()}
+      <div id="results"></div>`;
+    const kwIn = $('#kwIn'), results = $('#results');
+    const run = async (text, amz) => {
+      results.innerHTML = '<p class="muted">Buscando…</p>';
+      let res;
+      try { res = await vgLookup({ search: text }); } catch (e) { results.innerHTML = `<p class="overdue">${esc(e.message || 'No se pudo consultar el servidor.')}</p>`; return; }
+      candidatePicker(results, res, {
+        intro: amz ? `De Amazon: «${esc(amz.title)}». Elige el juego:` : 'Elige el juego:', search: text, canSearch: true,
+        onSearch: (t) => run(t, amz),
+        onChoose: async (c) => {
+          results.innerHTML = `<p class="muted">Cargando «${esc(c.name)}»…</p>`;
+          let data = { title: c.name, publishDate: c.year, cover: c.image, creators: c.platforms };
+          try { const r = await vgLookup({ igdbId: c.igdbId }); if (r.data.title) data = r.data; } catch (e) { /* con lo básico */ }
+          results.innerHTML = '';
+          openNew(withAmazon(data, amz));
+        },
+        extra: `<p><a href="#" id="manualVg">No es ninguno: añadirlo ${amz ? 'con los datos de Amazon' : 'a mano'}</a></p>`,
+      });
+      $('#manualVg').onclick = (e) => { e.preventDefault(); results.innerHTML = ''; openNew(withAmazon({ title: amz ? '' : text }, amz)); };
+    };
+    const go = () => kwIn.value.trim() && run(kwIn.value.trim());
+    $('#kwBtn').onclick = go;
+    kwIn.onkeydown = (e) => { if (e.key === 'Enter') go(); };
+    bindAmazon(pane, results, (amz) => run(amz.search || amz.title, amz));
   }
 
   function addSearchPane(pane) {
     if (group() === 'boardgame') return addBoardgamePane(pane);
+    if (group() === 'videogame') return addVideogamePane(pane);
     if (group() !== 'book') {
       pane.innerHTML = `
         <p class="muted" style="margin-top:0">Escanea o escribe el <b>código de barras (EAN / UPC)</b>. Se crea el ítem con ese código y se abre la ficha para completar el resto de datos.
@@ -1479,6 +1547,7 @@
         <input class="input" id="kwIn" placeholder="Palabras clave — p. ej. sombra del viento ruiz zafón">
         <button class="btn secondary" id="kwBtn">Buscar</button>
       </div>
+      ${amazonRowHtml()}
       <div class="results" id="results"></div>`;
     const isbnIn = $('#isbnIn'), kwIn = $('#kwIn'), results = $('#results');
 
@@ -1533,6 +1602,19 @@
     isbnIn.onkeydown = (e) => { if (e.key === 'Enter') doIsbn(); };
     $('#kwBtn').onclick = doKw;
     kwIn.onkeydown = (e) => { if (e.key === 'Enter') doKw(); };
+    // Desde Amazon: con ISBN (libros en papel) se busca por él; si no (Kindle, autopublicados), por título y autor
+    bindAmazon(pane, results, async (amz) => {
+      results.innerHTML = `<p class="muted">Buscando «${esc(amz.search || amz.title || amz.code)}» en ${esc(metaSourceNames())}…</p>`;
+      const have = amz.cover ? ['cover'] : [];
+      let d = {};
+      try {
+        if (amz.isbn) d = (await metaLookup({ isbn: amz.isbn, have })).data;
+        if (!d.title && (amz.search || amz.title)) d = (await metaLookup({ title: amz.search || amz.title, author: amz.author, have })).data;
+      } catch (e) { /* se abre con lo de Amazon */ }
+      results.innerHTML = '';
+      openEditor({ ...blankFromAdd(), ...withAmazon(d, amz), creators: d.creators || amz.author || '', isbn: amz.isbn || d.isbn || '' },
+        { isNew: true, onSave: (it) => { recentlyAdded.unshift(it); renderRecent(); } });
+    });
   }
 
   function blankFromAdd() {
@@ -1888,26 +1970,29 @@
   }
 
   // Ficha → «Completar metadatos»: muestra lo encontrado y aplica lo elegido
-  async function openMetadata(id, { bggId, search } = {}) {
+  async function openMetadata(id, { bggId, igdbId, search } = {}) {
     const it = item(id);
-    const isBg = it.type === 'boardgame';
-    const names = isBg ? (bgSources || []).filter((x) => x.configured).map((x) => x.name).join(', ') || 'GameUPC' : metaSourceNames();
+    const isVg = it.type === 'videogame';
+    const isBg = it.type === 'boardgame' || isVg;      // juegos: hay que elegir entre candidatos
+    const names = isVg ? 'IGDB' : isBg ? (bgSources || []).filter((x) => x.configured).map((x) => x.name).join(', ') || 'GameUPC' : metaSourceNames();
     openModal(`<h2>Completar metadatos</h2><p class="muted">Buscando «${esc(search || it.title)}» en ${esc(names)}…</p>`);
     const localCover = String(it.cover || '').startsWith('/covers/');
     // el tipo «novela» es el valor por defecto: se ofrece cambiarlo, desmarcado
     const has = (k) => (k === 'bookKind' ? true : k === 'cover' ? localCover : Array.isArray(it[k]) ? it[k].length : !!it[k]);
     let res;
     try {
-      res = isBg ? await bgLookup({ upc: cleanIsbn(it.isbn), title: it.title, bggId, search })
+      res = isVg ? await vgLookup({ title: it.title, igdbId, search })
+        : isBg ? await bgLookup({ upc: cleanIsbn(it.isbn), title: it.title, bggId, search })
         : await metaLookup({ isbn: it.isbn, title: it.title, author: (it.creators || '').split(',')[0], have: Object.keys(META_FIELDS).filter(has) });
     } catch (e) { $('#modalBody').innerHTML = '<h2>Completar metadatos</h2><p class="overdue">No se pudo consultar el servidor.</p>'; return; }
-    if (isBg && !res.bggId) {
+    if (isBg && !(isVg ? res.igdbId : res.bggId)) {
       // GameUPC no está seguro o no hay código: que elija el usuario
       $('#modalBody').innerHTML = '<h2>Completar metadatos</h2><div id="bgPick"></div><div class="detail-actions"><button class="btn secondary" type="button" id="metaBack">Volver</button></div>';
       $('#metaBack').onclick = () => openItem(id);
       candidatePicker($('#bgPick'), res, {
-        intro: '¿Cuál es este juego?', upc: cleanIsbn(it.isbn), search: search || it.title,
-        onChoose: (c) => openMetadata(id, { bggId: c.bggId }),
+        intro: '¿Cuál es este juego?', upc: isVg ? '' : cleanIsbn(it.isbn), search: search || it.title,
+        ...(isVg ? { canSearch: vgConfigured() } : {}),
+        onChoose: (c) => openMetadata(id, isVg ? { igdbId: c.igdbId } : { bggId: c.bggId }),
         onSearch: (text) => openMetadata(id, { search: text }),
       });
       return;
@@ -1973,101 +2058,6 @@
   }
 
   // ---------------------------------------------------------------- CSV
-  function parseCsv(text) {
-    const rows = [];
-    let row = [], cell = '', q = false;
-    text = text.replace(/^﻿/, '');
-    for (let i = 0; i < text.length; i++) {
-      const c = text[i];
-      if (q) {
-        if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
-        else if (c === '"') q = false;
-        else cell += c;
-      } else if (c === '"') q = true;
-      else if (c === ',') { row.push(cell); cell = ''; }
-      else if (c === '\n' || c === '\r') {
-        if (c === '\r' && text[i + 1] === '\n') i++;
-        row.push(cell); rows.push(row); row = []; cell = '';
-      } else cell += c;
-    }
-    if (cell || row.length) { row.push(cell); rows.push(row); }
-    return rows.filter((r) => r.some((c) => c.trim()));
-  }
-
-  function csvToItems(rows, defaultType = group()) {
-    if (rows.length < 2) return [];
-    const head = rows[0].map((h) => norm(h).trim().replace(/\s+/g, '_'));
-    const get = (r, ...keys) => { for (const k of keys) { const i = head.indexOf(k); if (i >= 0 && r[i]) return r[i].trim(); } return ''; };
-    const statusMap = Object.fromEntries(Object.entries(STATUSES).flatMap(([k, v]) => [[k, k], [norm(v), k], [norm(v).replace(/\s/g, ''), k]]));
-    statusMap['not begun'] = 'notbegun'; statusMap['in progress'] = 'inprogress';
-    // AAAA-MM-DD, o DD/MM/AAAA y DD-MM-AAAA (día primero)
-    const iso = (v) => {
-      v = v.trim();
-      if (/^\d{4}-\d{2}-\d{2}/.test(v)) return v.slice(0, 10);
-      const m = v.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/);
-      return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
-    };
-    // item_type de Libib → grupo de esta app ('' = sin columna, null = no admitido)
-    const typeOf = (v) => {
-      const k = norm(v).replace(/[^a-z]/g, '');
-      if (!k) return '';
-      return { book: 'book', libro: 'book', boardgame: 'boardgame', juegodemesa: 'boardgame', videogame: 'videogame', game: 'videogame', videojuego: 'videogame' }[k] || null;
-    };
-    const yes = (v) => /^(1|true|s[ií]|yes|y)$/i.test(v.trim());
-    const seriesCols = ['series_complete', 'seriescomplete', 'serie_completa'];
-    const hasSeriesCol = seriesCols.some((c) => head.includes(c));
-    const physCols = ['physical', 'fisico', 'formato', 'format'];
-    return rows.slice(1).map((r) => {
-      const type = typeOf(get(r, 'item_type', 'type', 'tipo'));
-      const added = iso(get(r, 'added', 'fecha_alta'));  // (exportación propia: mismas columnas en camelCase)
-      const status = yes(get(r, 'abandoned', 'abandonado')) ? 'abandoned' : statusMap[norm(get(r, 'status', 'estado')).trim()] || 'notbegun';
-      let readStart = iso(get(r, 'read_start', 'readstart', 'began', 'inicio_lectura'));
-      let readEnd = iso(get(r, 'read_end', 'readend', 'completed', 'fin_lectura'));
-      if (type === 'book' || (type === '' && defaultType === 'book')) {
-        // El estado de los libros sale de las fechas: si el CSV dice «completado» o
-        // «en curso» sin fecha, se usa la fecha de alta para no perder el estado.
-        const fallback = added || today();
-        if (status === 'completed' && !readEnd) readEnd = readStart && readStart > fallback ? readStart : fallback;
-        if (status === 'inprogress' && !readStart && !readEnd) readStart = fallback;
-      }
-      const review = get(r, 'review', 'resena');
-      return {
-      type,
-      bookState: status === 'abandoned' ? 'abandoned' : readEnd ? 'completed' : readStart ? 'inprogress' : 'notbegun',
-      added,
-      title: get(r, 'title', 'titulo'),
-      creators: get(r, 'creators', 'author', 'authors', 'autor'),
-      isbn: get(r, 'ean_isbn13', 'upc_isbn10', 'isbn', 'upc', 'ean'),
-      publisher: get(r, 'publisher', 'editorial'),
-      publishDate: get(r, 'publish_date', 'publishdate', 'fecha'),
-      length: get(r, 'length_of', 'length', 'pages', 'paginas'),
-      // las descripciones copiadas de tiendas web suelen acabar en «Leer más»
-      description: get(r, 'description', 'descripcion').replace(/\s*(Leer más|Read more)\.?\s*$/i, '').slice(0, 5000),
-      tags: get(r, 'tags', 'etiquetas').split(',').map((s) => s.trim()).filter(Boolean),
-      genres: get(r, 'genres', 'generos', 'genre', 'genero').split(',').map((s) => s.trim()).filter(Boolean),
-      // Deseados (columnas de «Exportar todo a CSV»): solo si vienen
-      ...(head.includes('owned') ? { owned: !/^(false|0|no)$/i.test(get(r, 'owned')) } : {}),
-      wishPriority: ({ high: 'high', alta: 'high', medium: 'medium', media: 'medium', low: 'low', baja: 'low' })[norm(get(r, 'wishpriority', 'prioridad')).trim()] || '',
-      price: get(r, 'price', 'precio').replace(',', '.').replace(/[^0-9.]/g, ''),
-      releaseDate: iso(get(r, 'releasedate', 'release_date', 'fecha_salida')),
-      // tipo de libro: novel/novela, light_novel/novela ligera, manga, comic/cómic (vacío = el de por defecto)
-      bookKind: ({ novel: 'novel', novela: 'novel', light_novel: 'light_novel', lightnovel: 'light_novel', novela_ligera: 'light_novel', light: 'light_novel', manga: 'manga', comic: 'comic', comics: 'comic' })[norm(get(r, 'book_kind', 'bookkind', 'tipo_libro', 'tipo_de_libro')).trim().replace(/[\s-]+/g, '_')] || '',
-      status,
-      readStart,
-      readEnd,
-      // solo si el CSV trae la columna: si no, cada libro hereda el valor de su serie
-      ...(hasSeriesCol ? { seriesComplete: ((v) => (!v.trim() || /^(-1|null|desconocid[oa]|unknown)$/i.test(v.trim()) ? null : yes(v)))(get(r, ...seriesCols)) } : {}),
-      seriesOrder: (() => { const o = parseSeriesOrder(get(r, 'series_order', 'seriesorder', 'orden_serie', 'numero_serie')); return o === null ? '' : o; })(),
-      // físico/digital: solo si el CSV trae la columna (sí/no, o «físico»/«digital»)
-      ...(physCols.some((c) => head.includes(c)) ? { physical: /^(1|true|s[ií]|yes|y|f[ií]sico|physical|papel|paper)$/i.test(get(r, ...physCols).trim()) } : {}),
-      rating: Math.min(5, Math.max(0, Math.round((+get(r, 'rating') || 0) * 2) / 2)),
-      notes: [get(r, 'notes', 'notas'), review && `Reseña: ${review}`].filter(Boolean).join('\n\n'),
-      copies: +get(r, 'copies', 'copias') || 1,
-      group: get(r, 'group', 'serie'),
-      };
-    }).filter((it) => it.title || it.isbn).map((it) => ({ ...it, title: it.title || `ISBN ${it.isbn}` }));
-  }
-
   function toCsv(items) {
     const cols = ['type', 'title', 'creators', 'isbn', 'publisher', 'publishDate', 'length', 'group', 'seriesOrder', 'seriesComplete', 'physical', 'bookKind', 'owned', 'wishPriority', 'price', 'releaseDate', 'genres', 'tags', 'status', 'readStart', 'readEnd', 'rating', 'copies', 'notes', 'description', 'added', 'collection'];
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -2666,6 +2656,7 @@
 
   loadMetaSources();
   loadBgSources();
+  loadVgSources();
   reload().then(migrateLegacy).then(() => { save(); if (!location.hash) location.replace(link('catalogo')); route(); }).catch(() => {
     $('#app').innerHTML = `<div class="card empty"><div class="big"><i class="ic ic-plug"></i></div><h2>No se puede conectar con el servidor</h2>
       <p>Arranca la aplicación con <code>python3 server.py</code> y abre <a href="http://localhost:8000">http://localhost:8000</a>.</p></div>`;

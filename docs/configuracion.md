@@ -13,6 +13,7 @@ Con Docker, las variables van en `.env` (copia `.env.example`). Sin Docker, en
 | `BIBLIOTECA_HARDCOVER_TOKEN` | Token personal de [Hardcover](https://hardcover.app/account/api): series, nº en la serie, próximos lanzamientos y comprobación de series completas. |
 | `BIBLIOTECA_CALIBRE_WEB_URL` / `_USER` / `_PASSWORD` | Tu Calibre-Web: para importar sus libros (catálogo OPDS) y como fuente de metadatos. |
 | `BIBLIOTECA_GAMEUPC_URL` / `_KEY` | [GameUPC](https://gameupc.com) (código de barras → juego de BoardGameGeek). Sin definir usa su entorno de pruebas con la clave pública; para producción, su URL y tu clave. |
+| `BIBLIOTECA_IGDB_CLIENT_ID` / `_SECRET` | Aplicación registrada en [Twitch](https://dev.twitch.tv/console) para usar [IGDB](https://api-docs.igdb.com/): búsqueda de videojuegos por nombre (carátula, plataformas, fecha, géneros, descripción y duración). Gratis para uso no comercial; el token se renueva solo. |
 | `BIBLIOTECA_BGG_TOKEN` | Token de una aplicación registrada en [BoardGameGeek](https://boardgamegeek.com/applications): datos completos de los juegos de mesa y búsqueda por nombre. |
 
 Solo para la instalación sin Docker o para desarrollo:

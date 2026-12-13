@@ -5,8 +5,8 @@
  * - /api/state: primero la red; sin conexión, la última copia (solo lectura: los cambios
  *   fallan con «Sin conexión con el servidor»). Lo demás de la API nunca se guarda.
  * Solo funciona con HTTPS (o en localhost). */
-const CACHE = 'bbv-v1';
-const SHELL = ['/', '/app.js', '/styles.css', '/manifest.webmanifest', '/logo.png', '/favicon.ico',
+const CACHE = 'bbv-v2';
+const SHELL = ['/', '/app.js', '/logica.js', '/styles.css', '/manifest.webmanifest', '/logo.png', '/favicon.ico',
   '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {

@@ -34,9 +34,10 @@ from pathlib import Path
 import boardgames
 import calibre_opds
 import metadata
+import videogames
 
 ROOT = Path(__file__).resolve().parent
-STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/styles.css": "styles.css",
+STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/logica.js": "logica.js", "/styles.css": "styles.css",
                 "/favicon.ico": "favicon.ico", "/apple-touch-icon.png": "apple-touch-icon.png",
                 "/logo.png": "logo.png", "/manifest.webmanifest": "manifest.webmanifest", "/sw.js": "sw.js",
                 "/icon-192.png": "icon-192.png", "/icon-512.png": "icon-512.png",
@@ -594,6 +595,39 @@ class Database:
         except metadata.SourceError as e:
             raise ApiError(HTTPStatus.BAD_REQUEST, str(e)[:1].upper() + str(e)[1:])
 
+    def amazon_share(self, data):
+        """Lo compartido desde Amazon: código, título, autor, ISBN (libros en papel) y la
+        portada guardada en el servidor. El título, el autor y la portada salen de la vista
+        previa de la ficha (metadata.amazon_page); si no se puede leer, del texto compartido."""
+        print(f"Amazon compartido: {str(data.get('text'))[:300]!r}", flush=True)   # para revisar formatos nuevos
+        info = metadata.parse_amazon_share(data.get("text"))
+        if not info["link"]:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "No hay ningún enlace de Amazon en el texto")
+        try:
+            code, full = metadata.amazon_resolve(info["link"])
+        except metadata.SourceError as e:
+            raise ApiError(HTTPStatus.BAD_REQUEST, str(e)[:1].upper() + str(e)[1:])
+        if not info["title"] and full:          # solo el enlace corto: el nombre puede ir en el largo
+            info.update({k: v for k, v in metadata.parse_amazon_share(full).items() if k != "link" and v})
+        try:
+            page = metadata.amazon_page(code, full or info["link"])
+        except metadata.SourceError:
+            page = {}
+        if page.get("title"):                   # el de la ficha es el completo y sin recortar
+            info.update(title=page["title"], search=metadata.search_title(page["title"]))
+        if page.get("author"):
+            info["author"] = page["author"]
+        cover = ""
+        for url in (page.get("image"), None):
+            try:
+                url = url or metadata.amazon_cover(code)
+                cover = metadata.store_cover(url, self.covers_dir) if url else ""
+            except metadata.SourceError:
+                pass                            # sin portada sigue valiendo lo demás
+            if cover:
+                break
+        return {**info, "code": code, "isbn": metadata.isbn13_of(code), "cover": cover}
+
     def _localize_cover(self, data):
         """Si la portada es una URL externa, se descarga y se guarda en el servidor.
         Si no se puede, se deja la URL tal cual."""
@@ -1000,6 +1034,7 @@ class MetadataJob:
 
 
 # ------------------------------------------------------------------ próximos lanzamientos
+# misma regla que TITLE_NUM_RE de logica.js (la web): si se cambia una, hay que cambiar la otra
 TITLE_NUM_RE = re.compile(r"^\s*(?:(\d{1,3}[.,]\d{1,3})\s+|(\d{1,3}(?:[.,]\d{1,3})?)\s*[-.:)–—]\s*)(?=\S)")
 
 
@@ -1632,6 +1667,7 @@ def build_routes(db, start_tasks=False):
     route("POST", "/import")(lambda body: db.import_all(body))
     route("POST", "/covers")(lambda body: db.upload_cover(body))
     route("POST", "/covers/amazon")(lambda body: db.amazon_cover(body))
+    route("POST", "/amazon/share")(lambda body: db.amazon_share(body))
     sources = metadata.sources_from_env()
     job = MetadataJob(db, sources)
     route("GET", "/metadata/sources")(lambda body: [{"id": s.id, "name": s.name, "configured": s.configured()} for s in sources])
@@ -1642,6 +1678,11 @@ def build_routes(db, start_tasks=False):
     route("POST", "/boardgames/lookup")(lambda body: boardgames.lookup(
         gameupc, bgg, str(body.get("upc", ""))[:20], str(body.get("title", ""))[:300],
         body.get("bggId") if str(body.get("bggId", "")).isdigit() else None, str(body.get("search", ""))[:200]))
+    igdb = videogames.source_from_env(os.environ.get)
+    route("GET", "/videogames/sources")(lambda body: [{"id": igdb.id, "name": igdb.name, "configured": igdb.configured()}])
+    route("POST", "/videogames/lookup")(lambda body: videogames.lookup(
+        igdb, str(body.get("title", ""))[:300],
+        body.get("igdbId") if str(body.get("igdbId", "")).isdigit() else None, str(body.get("search", ""))[:200]))
     route("GET", "/metadata/bulk")(lambda body: job.status())
     route("POST", "/metadata/bulk")(lambda body: job.start())
     route("POST", "/metadata/bulk/cancel")(lambda body: job.cancel())

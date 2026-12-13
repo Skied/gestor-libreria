@@ -15,7 +15,7 @@ Gestor de catálogo personal para **libros**, **juegos de mesa** y **videojuegos
 - **Series**: orden, huecos, series completas y próximos lanzamientos (vía Hardcover).
 - **Deseados**: lista de compra con prioridad, precio y fecha de salida.
 - **Metadatos y portadas automáticos**: Open Library, Google Books, Hardcover, Calibre-Web y Amazon.
-- **Juegos de mesa por código de barras** (GameUPC + BoardGameGeek).
+- **Juegos de mesa por código de barras** (GameUPC + BoardGameGeek) y **videojuegos por nombre** (IGDB).
 - **Préstamos** de libros físicos.
 - **Importación** desde Libib (CSV) y Calibre-Web (OPDS).
 - **Panel** con libros leídos por mes y crecimiento de la biblioteca.

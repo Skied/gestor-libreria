@@ -13,7 +13,7 @@ En el LXC (como root), con una copia del repositorio:
 apt install python3
 useradd --system --home-dir /var/lib/biblioteca --shell /usr/sbin/nologin biblioteca
 mkdir -p /opt/biblioteca /var/lib/biblioteca && chown biblioteca: /var/lib/biblioteca
-cp server.py metadata.py boardgames.py calibre_opds.py index.html app.js styles.css \
+cp server.py metadata.py boardgames.py videogames.py calibre_opds.py index.html app.js logica.js styles.css \
    favicon.ico apple-touch-icon.png logo.png manifest.webmanifest sw.js icon-*.png \
    despliegue/copia-biblioteca.py /opt/biblioteca/
 cp despliegue/biblioteca.service despliegue/biblioteca-copia.service \
@@ -74,6 +74,9 @@ Por defecto escucha solo en `127.0.0.1`.
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+Si está instalado Node.js, también lanzan las de `logica.js` (importación CSV y orden de
+las series), que se pueden pasar por separado con `node --test tests/*.test.js`.
 
 No necesitan conexión ni dependencias: usan bases de datos temporales y fuentes de
 metadatos falsas. Cubren el estado de lectura, las series, los préstamos, la exportación

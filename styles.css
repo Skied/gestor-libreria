@@ -761,3 +761,8 @@ details.card .gap { box-shadow: none; padding: 4px 0; }
 .weekly-form { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 .weekly-when { display: flex; gap: 12px; flex-wrap: wrap; }
 .weekly-when select, .weekly-when .input { min-width: 140px; }
+
+/* fecha con botón para borrarla */
+.date-wrap { display: flex; gap: 6px; align-items: center; }
+.date-wrap .input { flex: 1; min-width: 0; }
+.date-clear { flex: none; padding: 0 12px; align-self: stretch; }

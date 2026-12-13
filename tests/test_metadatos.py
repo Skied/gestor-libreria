@@ -168,5 +168,66 @@ class TestPortadas(unittest.TestCase):
             md.amazon_code("https://example.com/dp/8408279645")
 
 
+class TestAmazonCompartido(unittest.TestCase):
+    def test_app_de_amazon(self):
+        r = md.parse_amazon_share("Echa un vistazo a este producto: Alas de sangre (Empíreo 1) https://amzn.eu/d/abc1234")
+        self.assertEqual((r["link"], r["title"], r["author"], r["search"]),
+                         ("https://amzn.eu/d/abc1234", "Alas de sangre (Empíreo 1)", "", "Alas de sangre"))
+
+    def test_titulo_de_la_pagina_con_autor(self):
+        r = md.parse_amazon_share("Alas de sangre (Empíreo 1) : Yarros, Rebecca: Amazon.es: Libros "
+                                  "https://www.amazon.es/Alas-sangre-Emp%C3%ADreo-Rebecca-Yarros/dp/8408279645")
+        self.assertEqual((r["title"], r["author"]), ("Alas de sangre (Empíreo 1)", "Rebecca Yarros"))
+        self.assertTrue(r["link"].endswith("/dp/8408279645"))
+
+    def test_videojuego_sin_plataforma_ni_edicion(self):
+        r = md.parse_amazon_share("The Legend of Zelda: Tears of the Kingdom - Nintendo Switch : Amazon.es: Videojuegos "
+                                  "https://www.amazon.es/dp/B0BQX1ZJ3N?ref=x")
+        self.assertEqual(r["search"], "The Legend of Zelda: Tears of the Kingdom")
+        self.assertEqual(md.search_title("Hades (Edición Estándar) - PS5"), "Hades")
+        self.assertEqual(md.search_title("Catan, juego de mesa"), "Catan")
+
+    def test_solo_el_enlace(self):
+        r = md.parse_amazon_share("https://www.amazon.es/Catan-Devir-BGCATAN/dp/B00U26V4VQ/ref=sr_1_1")
+        self.assertEqual(r["title"], "Catan Devir BGCATAN")      # el nombre que va en el enlace
+        self.assertEqual(md.parse_amazon_share("sin enlace")["link"], "")
+
+    def test_enlace_sin_nombre_y_otros_prefijos(self):
+        self.assertEqual(md.parse_amazon_share("https://www.amazon.es/dp/B0FJ6RZ1QN")["title"], "")
+        r = md.parse_amazon_share("Echa un vistazo a Yoshi and the Mysterious Book (Nintendo Switch 2) en Amazon https://amzn.eu/d/x")
+        self.assertEqual(r["search"], "Yoshi and the Mysterious Book")
+        self.assertEqual(md.parse_amazon_share("Check out Hades on Amazon https://amzn.eu/d/x")["title"], "Hades")
+
+    def test_codigo_del_enlace_largo_sin_conexion(self):
+        self.assertEqual(md.amazon_resolve("https://www.amazon.es/dp/B0BQX1ZJ3N?ref=x"),
+                         ("B0BQX1ZJ3N", "https://www.amazon.es/dp/B0BQX1ZJ3N?ref=x"))
+
+    def test_ficha_por_vista_previa(self):
+        pagina = ('<meta property="og:title" content="Dune: Frank Herbert: 1"/>'
+                  '<meta property="og:image" content="https://m.media-amazon.com/images/I/81Ua99CURsL.jpg_BO30,255_QL100"/>'
+                  '<span class="author notFaded"> <a class="a-link-normal" href="/x">Frank Herbert</a> <span class="contribution">'
+                  '<span class="a-color-secondary">(Autor), </span> </span> </span> '
+                  '<span class="author notFaded"> <a class="a-link-normal" href="/y">Domingo Santos</a> <span class="contribution">'
+                  '<span class="a-color-secondary">(Traductor)</span> </span> </span>').encode()
+        pedidas = []
+        def falsa(url, **kw):
+            pedidas.append((url, kw["headers"]["User-Agent"]))
+            return 200, {}, url, pagina
+        original, md._request = md._request, falsa
+        try:
+            r = md.amazon_page("0441172717", "https://www.amazon.es/dp/0441172717?ref=x")
+        finally:
+            md._request = original
+        self.assertEqual(r, {"title": "Dune", "author": "Frank Herbert",
+                             "image": "https://m.media-amazon.com/images/I/81Ua99CURsL.jpg"})
+        self.assertEqual(pedidas[0][0], "https://www.amazon.es/dp/0441172717")
+        self.assertIn("facebookexternalhit", pedidas[0][1])
+        self.assertEqual(md.search_title("Alas de sangre (Empíreo 1) Edición coleccionista (Planeta)"), "Alas de sangre")
+
+    def test_isbn13_de_un_asin_de_libro(self):
+        self.assertEqual(md.isbn13_of("8408279645"), "9788408279648")
+        self.assertEqual(md.isbn13_of("B0BQX1ZJ3N"), "")         # Kindle y demás productos: no es ISBN
+
+
 if __name__ == "__main__":
     unittest.main()

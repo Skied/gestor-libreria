@@ -478,22 +478,133 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 def amazon_code(link):
     """ASIN de un enlace de Amazon (también los cortos de la app, amzn.eu/d/…, que
     redirigen a la ficha) o el propio código si se pega tal cual."""
+    return amazon_resolve(link)[0]
+
+
+def amazon_resolve(link):
+    """(ASIN, enlace completo) de un enlace de Amazon. Los enlaces cortos se siguen sin
+    abrir la ficha (Amazon la bloquea): basta con leer adónde redirigen."""
     link = str(link or "").strip()
     if re.fullmatch(r"[A-Za-z0-9]{10}", link):
-        return link.upper()
+        return link.upper(), ""
     opener = urllib.request.build_opener(_NoRedirect)
     for _ in range(4):
         if not re.match(r"^https?://([a-z0-9-]+\.)*(amazon\.[a-z.]+|amzn\.[a-z]+|a\.co)(/|$)", link, re.I):
             raise SourceError("no es un enlace de Amazon")
         m = _ASIN_RE.search(urllib.parse.urlsplit(link).path)
         if m:
-            return m.group(1).upper()
+            return m.group(1).upper(), link
         status, headers, _, _ = _request(link, opener=opener, timeout=15)
         loc = headers.get("Location") if 300 <= status < 400 and headers else None
         if not loc:
             break
         link = urllib.parse.urljoin(link, loc)
     raise SourceError("no se encontró el código del producto en el enlace")
+
+
+# Amazon bloquea con captcha a los navegadores automatizados, pero da la ficha a los
+# generadores de vistas previas de enlaces (WhatsApp, Facebook…): con su User-Agent se leen
+# el título, la portada y el autor. Es lo mismo que pide el móvil al compartir un enlace.
+PREVIEW_UA = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
+
+
+def _meta(page, prop):
+    m = (re.search(r'<meta[^>]+(?:property|name)="%s"[^>]+content="([^"]*)"' % re.escape(prop), page)
+         or re.search(r'<meta[^>]+content="([^"]*)"[^>]+(?:property|name)="%s"' % re.escape(prop), page))
+    return html.unescape(m.group(1)).strip() if m else ""
+
+
+def amazon_page(code, link=""):
+    """Título, autor y portada de la ficha de Amazon (vista previa del enlace). {} si no se puede."""
+    host = urllib.parse.urlsplit(link).hostname or ""
+    host = host if re.fullmatch(r"(?:www\.)?amazon\.[a-z.]+", host) else "www.amazon.es"
+    status, _, _, body = _request(f"https://{host}/dp/{code}", timeout=15,
+                                  headers={"User-Agent": PREVIEW_UA, "Accept": "text/html", "Accept-Language": "es-ES,es;q=0.9"})
+    page = body.decode("utf-8", "replace") if status == 200 else ""
+    if not page or "captcha" in page[:20000].lower():
+        return {}
+    title = _meta(page, "og:title")
+    m = re.search(r'id="productTitle"[^>]*>([^<]+)<', page)
+    if m:
+        title = html.unescape(m.group(1)).strip() or title
+    title = re.split(r"\s*:\s*amazon\.[a-z.]+\b", title, maxsplit=1, flags=re.I)[0].strip()
+    authors = []
+    # «Rebecca Yarros (Autor), Graciela Romero Saldaña (Traductor)»: solo autores (o sin rol)
+    for a in re.finditer(r'<span class="author[^"]*"[^>]*>.{0,600}?<a[^>]*>([^<]+)</a>(.{0,300}?)</span>\s*</span>', page, re.S):
+        name = " ".join(html.unescape(a.group(1)).split())
+        role = re.search(r"\(([^)]+)\)", a.group(2))
+        if role and not re.match(r"(autor|autora|author|guion|guión|writer|creador)", role.group(1).strip(), re.I):
+            continue
+        if name and name not in authors and "visita" not in name.lower():
+            authors.append(name)
+    for name in authors:                  # «Dune: Frank Herbert: 1» → «Dune»
+        title = re.split(r"\s*:\s*" + re.escape(name) + r"\b", title, maxsplit=1)[0].strip()
+    # portada en tamaño completo: se quitan los modificadores de tamaño del nombre de la imagen
+    img = re.search(r'id="landingImage"[^>]*data-old-hires="([^"]+)"', page)
+    img = img.group(1) if img else _meta(page, "og:image")
+    m = re.match(r"(https://m\.media-amazon\.com/images/I/[A-Za-z0-9+%-]+)\.", img or "")
+    return {"title": title[:300], "author": ", ".join(authors[:4]), "image": f"{m.group(1)}.jpg" if m else ""}
+
+
+_AMAZON_URL_RE = re.compile(r"https?://(?:[a-z0-9-]+\.)*(?:amazon\.[a-z.]+|amzn\.[a-z]+|a\.co)/\S*", re.I)
+# lo que añade la app de Amazon al compartir («Echa un vistazo a este producto: …»)
+_SHARE_PREFIX_RE = re.compile(r"^\s*(?:(?:echa(?:le)? un vistazo|[ée]chale un vistazo|mira (?:esto|este producto)|he encontrado esto|"
+                              r"check (?:this|it) out|look what i found|take a look)[^:]*:\s*"
+                              r"|(?:echa(?:le)? un vistazo|[ée]chale un vistazo|mira|check out|take a look at)\s+(?:a\s+)?)", re.I)
+# plataformas y ediciones que Amazon añade al nombre de los juegos («… - Nintendo Switch», «(Edición Estándar)»)
+_PLATFORM_RE = re.compile(r"\b(?:nintendo switch(?: 2)?|switch 2|ps[45]|playstation ?[45]|xbox(?: series [xs](?:\s*\|\s*[xs])?| one)?|"
+                          r"pc|edici[oó]n|edition|standard|est[aá]ndar|exclusiva|deluxe|limited|limitada|pegi|"
+                          r"juego de mesa|board ?game|videojuego|video ?game)\b", re.I)
+
+
+def parse_amazon_share(text):
+    """Lo que comparte Amazon (app o navegador): enlace, título y, si viene, autor.
+    Formatos: «Echa un vistazo a este producto: Título https://amzn.eu/d/…» o el título de
+    la página, «Título : Apellido, Nombre: Amazon.es: Libros https://www.amazon.es/…/dp/…»."""
+    text = str(text or "")
+    m = _AMAZON_URL_RE.search(text)
+    link = m.group(0).rstrip(").,;»\"'") if m else ""
+    rest = _AMAZON_URL_RE.sub(" ", text)
+    rest = " ".join(rest.split())
+    rest = _SHARE_PREFIX_RE.sub("", rest)
+    rest = re.sub(r"^\s*amazon\.[a-z.]+\s*:\s*", "", rest, flags=re.I)              # «Amazon.es: Título…»
+    rest = re.split(r"\s*[:|]\s*amazon\.[a-z.]+\b", rest, maxsplit=1, flags=re.I)[0]   # «…: Amazon.es: Libros»
+    rest = re.sub(r"\s+(?:en|on|at) amazon(?:\.[a-z.]+)?\s*$", "", rest, flags=re.I)
+    title, author = rest, ""
+    if " : " in rest:                     # «Título : Apellido, Nombre»
+        title, author = [x.strip() for x in rest.split(" : ", 1)]
+        if re.fullmatch(r"[^,]+,\s*[^,]+", author):
+            last, first = [x.strip() for x in author.split(",", 1)]
+            author = f"{first} {last}"
+    title = title.strip(" \t«»\"'“”-–—:")
+    if not title and link:                # sin texto: el nombre que va en el propio enlace
+        path = urllib.parse.urlsplit(urllib.parse.unquote(link)).path
+        slug = re.search(r"^/([^/]+)/(?:dp|gp/product)/", path)
+        if slug and not slug.group(1).lower().startswith(("dp", "gp")):
+            title = slug.group(1).replace("-", " ")
+    return {"link": link, "title": title[:300], "author": author[:200], "search": search_title(title)}
+
+
+def search_title(title):
+    """Título para buscar en otras fuentes: sin plataforma, edición ni lo que va entre
+    paréntesis («Hades - Nintendo Switch», «Dune (Edición limitada)» → «Hades», «Dune»)."""
+    t = str(title or "")
+    t = re.split(r"\s+[(\[]", t, maxsplit=1)[0] if re.search(r"\S\s+[(\[]", t) else t   # «(Empíreo 1) Edición…»
+    t = re.sub(r"\s*[(\[][^)\]]*[)\]]", " ", t)
+    t = re.sub(r"\s+(?:edici[oó]n|edition)\b.*$", "", t, flags=re.I)
+    parts = re.split(r"\s+[-–—|]\s+|,\s+", t)
+    keep = [parts[0]] + [p for p in parts[1:] if not _PLATFORM_RE.search(p)]
+    return " ".join(" ".join(keep).split()).strip(" -–—:")
+
+
+def isbn13_of(code):
+    """ISBN-13 de un ISBN-10 (los ASIN de los libros en papel lo son); "" si no lo es."""
+    code = valid_isbn(code)
+    if len(code) != 10:
+        return ""
+    body = "978" + code[:9]
+    check = (10 - sum(int(c) * (1 if i % 2 == 0 else 3) for i, c in enumerate(body)) % 10) % 10
+    return body + str(check)
 
 
 class AmazonCovers:
