@@ -10,7 +10,9 @@ FILES=(server.py metadata.py boardgames.py calibre_opds.py index.html app.js sty
 TMP=/root/biblioteca-actualizacion
 ssh "$PVE" "mkdir -p $TMP"
 scp -q "${FILES[@]/#/$DIR/}" "$PVE:$TMP/"
+scp -q "$DIR/despliegue/copia-biblioteca.py" "$PVE:$TMP/"
 ssh "$PVE" "set -e; for f in ${FILES[*]}; do pct push $CT $TMP/\$f /opt/biblioteca/\$f; done
+  pct push $CT $TMP/copia-biblioteca.py /opt/biblioteca/copia-biblioteca.py --perms 755
   pct exec $CT -- systemctl restart biblioteca; sleep 2
   pct exec $CT -- systemctl is-active biblioteca; rm -r $TMP"
 echo "Biblioteca actualizada en el LXC $CT."

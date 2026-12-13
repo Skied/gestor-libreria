@@ -1,0 +1,11 @@
+# A las 02:30, antes de la copia nocturna del LXC en Proxmox (03:00), para que esa
+# copia lleve también una base de datos copiada en limpio.
+[Unit]
+Description=Copia diaria de la base de datos de la biblioteca
+
+[Timer]
+OnCalendar=*-*-* 02:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target

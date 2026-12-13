@@ -1,0 +1,16 @@
+# Copia diaria de la base de datos (la lanza biblioteca-copia.timer).
+# Instalar junto a biblioteca.service; el script va en /opt/biblioteca.
+[Unit]
+Description=Copia de seguridad de la base de datos de la biblioteca
+
+[Service]
+Type=oneshot
+User=biblioteca
+Environment=BIBLIOTECA_DB=/var/lib/biblioteca/biblioteca.db
+ExecStart=/usr/bin/python3 /opt/biblioteca/copia-biblioteca.py --conservar 14
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/biblioteca
+PrivateTmp=true
