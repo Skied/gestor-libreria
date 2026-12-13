@@ -55,3 +55,14 @@ python3 server.py         # http://localhost:8000, datos en data/biblioteca.db
 
 Opciones: `--host`, `--port` y `--db` (o `BIBLIOTECA_HOST`, `BIBLIOTECA_PORT` y `BIBLIOTECA_DB`).
 Por defecto escucha solo en `127.0.0.1`.
+
+### Pruebas
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+No necesitan conexión ni dependencias: usan bases de datos temporales y fuentes de
+metadatos falsas. Cubren el estado de lectura, las series, los préstamos, la exportación
+e importación, las migraciones de bases de datos antiguas, la API (con y sin contraseña)
+y la cascada de metadatos (qué ISBN y qué edición se aceptan).

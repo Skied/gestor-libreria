@@ -953,9 +953,10 @@ TITLE_NUM_RE = re.compile(r"^\s*(?:(\d{1,3}[.,]\d{1,3})\s+|(\d{1,3}(?:[.,]\d{1,3
 
 def series_position(it):
     """Número del libro en su serie: el campo «Nº en la serie» o, si no, el del título."""
-    for v in (it.get("seriesOrder"),):
+    v = str(it.get("seriesOrder") or "").strip()
+    if v:
         try:
-            return float(v) if str(v).strip() != "" else None
+            return float(v)
         except ValueError:
             pass
     m = TITLE_NUM_RE.match(it.get("title") or "")
