@@ -19,7 +19,7 @@ USER biblioteca
 VOLUME ["/data"]
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+HEALTHCHECK --interval=5m --timeout=5s --start-period=10s --retries=2 \
     CMD python -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ['BIBLIOTECA_PORT'] + '/api/health', timeout=4)" || exit 1
 
 CMD ["python", "server.py"]
