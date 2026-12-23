@@ -6,12 +6,14 @@ mientras falte algún dato importante (portada, géneros, descripción…).
 
 Solo usa la biblioteca estándar de Python.
 """
+import difflib
 import hashlib
 import html
 import http.cookiejar
 import json
 import os
 import re
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -168,12 +170,36 @@ def _main_title(t):
     return _words(_VOL_RE.sub("", t))
 
 
+def _name_words(s):
+    """Palabras de un nombre, en orden y sin iniciales sueltas («J. R. R. Tolkien» → tolkien)."""
+    s = "".join(c for c in unicodedata.normalize("NFD", str(s or "").lower()) if not unicodedata.combining(c))
+    return [w for w in re.findall(r"[a-z0-9]+", s) if len(w) > 1]
+
+
+def same_author(wanted, found):
+    """¿Puede ser el mismo autor? Debe coincidir el apellido (la última palabra) o dos
+    palabras del nombre: «Paul Auster» ≠ «Paul Kropp». Se admiten grafías parecidas
+    («Homero» = «Homer», «Tolstói» = «Tolstoy»). `found` es un texto o una lista de autores.
+    Si falta uno de los dos (o no está en alfabeto latino) no se puede comparar: vale."""
+    a = _name_words(wanted)
+    b = _name_words(found if isinstance(found, str) else " ".join(found or []))
+    if not a or not b:
+        return True
+    hits = [any(w == x or difflib.SequenceMatcher(None, w, x).ratio() >= 0.8 for x in b) for w in a]
+    return hits[-1] or sum(hits) >= 2
+
+
+def _pick(results, title, author, title_of, authors_of):
+    """El primer resultado con ese título y ese autor; si no hay ninguno, el primero
+    (lookup() lo descartará)."""
+    return next((x for x in results if title_matches(title, title_of(x)) and same_author(author, authors_of(x))), results[0])
+
+
 def same_book(title, author, found_title, found_authors):
     """Para dar por bueno un ISBN encontrado por título hay que estar seguros de que
     es este libro: título principal casi idéntico («Her Beasts» ≠ «Beauty and Her
     Beasts») y el mismo autor (sin autor no se arriesga)."""
-    aw = _words(author)
-    if not aw or not aw & _words(found_authors):
+    if not _words(author) or not _words(found_authors) or not same_author(author, found_authors):
         return False
     wanted_parts = [title] + (str(title).split(" / ") if " / " in str(title or "") else [])
     found_parts = [found_title] + (str(found_title).split(" / ") if " / " in str(found_title or "") else [])
@@ -221,28 +247,35 @@ class OpenLibrary:
         if not title:
             return None
         # «key» y «editions.key» hacen falta: sin ellos Open Library devuelve «editions» vacío
-        q = {"title": title, "limit": 1, "fields": "key,title,author_name,first_publish_year,cover_i,publisher,number_of_pages_median,"
-             "editions,editions.key,editions.title,editions.isbn,editions.language"}
+        q = {"title": title, "limit": 10, "fields": "key,title,author_name,first_publish_year,cover_i,publisher,number_of_pages_median,"
+             "editions,editions.key,editions.title,editions.isbn,editions.language,editions.cover_i,editions.publisher"}
         if author:
             q["author"] = author
         lang = {"es": "spa", "en": "eng"}.get(guess_lang(title))
         if lang:
             q["lang"] = lang  # la edición destacada será la de ese idioma, si la hay
         j = _json("https://openlibrary.org/search.json?" + urllib.parse.urlencode(q)) or {}
-        d = (j.get("docs") or [None])[0]
-        if not d:
+        docs = j.get("docs") or []
+        if not docs:
             return None
+        d = _pick(docs, title, author, lambda x: x.get("title"), lambda x: x.get("author_name"))
         # «editions» trae la edición que mejor encaja con la búsqueda (título y, con «lang», idioma)
-        ed = ((d.get("editions") or {}).get("docs") or [{}])[0]
-        isbn_found = best_isbn(ed.get("isbn")) if same_book(title, author, ed.get("title"), d.get("author_name")) else ""
+        edition = lambda x: ((x.get("editions") or {}).get("docs") or [{}])[0]
+        mine = lambda x: same_book(title, author, edition(x).get("title"), x.get("author_name"))
+        ed = edition(d) if mine(d) else {}
+        isbn_found = best_isbn(ed.get("isbn"))
+        # La portada de la obra puede ser de otra edición o incluso de otro libro (la de «Ciudad de
+        # cristal» de Cassandra Clare es la de Paul Auster): antes, la de una edición que sea este libro.
+        cover_id = next((c for c in (edition(x).get("cover_i") or 0 for x in [d] + docs if mine(x)) if c > 0), 0) \
+            or max(d.get("cover_i") or 0, 0)
         return {
             "isbn": isbn_found,
             "title": d.get("title", ""),
             "creators": ", ".join(d.get("author_name", [])),
-            "publisher": (d.get("publisher") or [""])[0],
+            "publisher": (ed.get("publisher") or d.get("publisher") or [""])[0],
             "publishDate": str(d.get("first_publish_year") or ""),
             "length": _pages(d.get("number_of_pages_median")),
-            "cover": f"https://covers.openlibrary.org/b/id/{d['cover_i']}-L.jpg" if (d.get("cover_i") or 0) > 0 else "",
+            "cover": f"https://covers.openlibrary.org/b/id/{cover_id}-L.jpg" if cover_id else "",
         }
 
 
@@ -274,7 +307,9 @@ class GoogleBooks:
             mine = [x for x in vols if same_book(title, author, full(x), ", ".join(x.get("authors", [])))]
             lang = guess_lang(title)
             mine.sort(key=lambda x: not same_lang(lang, x.get("language")))
-            if mine:
+            if not mine:
+                v = _pick(vols, title, author, full, lambda x: x.get("authors"))
+            else:
                 v = mine[0]
                 # el ISBN, de esa edición o de otra del mismo libro en el mismo idioma (el ebook suele no tenerlo)
                 for x in mine:
@@ -405,13 +440,12 @@ class Hardcover:
             results = json.loads(results)
         # entre los resultados (resúmenes, packs, traducciones…) se elige el que coincide
         # en título (y autor, si se sabe) y tiene más lectores
-        author_words = _words(author)
         cands = []
         for h in results.get("hits") or []:
             doc = h.get("document") or {}
             if not doc.get("id") or not title_matches(title, doc.get("title")):
                 continue
-            if author_words and not any(author_words & _words(a) for a in doc.get("author_names") or []):
+            if _words(author) and (not doc.get("author_names") or not same_author(author, doc["author_names"])):
                 continue
             cands.append(doc)
         hit = max(cands, key=lambda doc: doc.get("users_count") or 0) if cands else None
@@ -680,7 +714,8 @@ class CalibreWeb:
             raise SourceError("respuesta no válida (¿falta permiso de edición?)")
         if not isinstance(results, list) or not results:
             return None
-        best = next((r for r in results if isbn and isbn in json.dumps(r.get("identifiers", {}))), results[0])
+        best = next((r for r in results if isbn and isbn in json.dumps(r.get("identifiers", {}))), None) \
+            or _pick(results, title, author, lambda r: r.get("title"), lambda r: r.get("authors"))
         idx = best.get("series_index")
         try:
             idx = float(idx)
@@ -717,7 +752,6 @@ def sources_from_env(env=os.environ.get):
 
 
 def _words(s):
-    import unicodedata
     s = "".join(c for c in unicodedata.normalize("NFD", str(s or "").lower()) if not unicodedata.combining(c))
     stop = {"el", "la", "los", "las", "de", "del", "y", "a", "un", "una", "the", "of", "and", "an"}
     return {w for w in re.findall(r"[a-z0-9]+", s) if w not in stop}
@@ -775,24 +809,26 @@ def lookup(sources, isbn="", title="", author="", have=None):
         except Exception as e:  # noqa: BLE001 — una fuente rota no debe parar la cascada
             entry.update(status="error", error=f"fallo inesperado: {e!r}"[:200])
             continue
-        if res and title and res.get("title") and not title_matches(title, res.get("title"), loose=bool(isbn)):
+        bad_title = bool(res and title and res.get("title") and not title_matches(title, res.get("title"), loose=bool(isbn)))
+        if bad_title or (res and not same_author(author, res.get("creators"))):
             # sin ISBN el título debe coincidir; con ISBN también (hay ISBN mal registrados
             # que en cada base de datos apuntan a un libro distinto), aunque con más margen.
             # Si el ISBN lleva a otro libro (o a una ficha provisional, «Autor Bk 6 PB»),
-            # se prueba en esa misma fuente por título y autor.
-            wrong = str(res.get("title"))[:60]
+            # se prueba en esa misma fuente por título y autor. Lo mismo si el título coincide
+            # pero es de otro autor («Ciudad de cristal»: Paul Auster y Cassandra Clare).
+            wrong = f"«{str(res.get('title') or title)[:60]}»" + ("" if bad_title else f" de {str(res.get('creators'))[:60]}")
             res = None
-            if isbn:
+            if isbn and title:
                 try:
                     res = src.lookup("", title, author)
                 except SourceError:
                     res = None
-                if res and not title_matches(title, res.get("title")):
+                if res and not (title_matches(title, res.get("title")) and same_author(author, res.get("creators"))):
                     res = None
             if not res:
-                entry.update(status="not_found", note=f"descartado: «{wrong}» no es este libro")
+                entry.update(status="not_found", note=f"descartado: {wrong} no es este libro")
                 continue
-            entry["note"] = f"el ISBN lleva a «{wrong}»: buscado por título"
+            entry["note"] = f"el ISBN lleva a {wrong}: buscado por título"
         if not res:
             entry["status"] = "not_found"
             continue

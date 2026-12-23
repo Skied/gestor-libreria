@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import metadata as md  # noqa: E402
@@ -59,6 +60,14 @@ class TestMismoLibro(unittest.TestCase):
         self.assertFalse(md.same_book("Dune", "", "Dune", "Frank Herbert"))
         self.assertFalse(md.same_book("Dune", "Otro", "Dune", "Frank Herbert"))
 
+    def test_mismo_autor(self):
+        for a, b in (("Paul Auster", "Auster, Paul"), ("J.K. Rowling", "Joanne Rowling"), ("Homero", "Homer"),
+                     ("León Tolstói", "Leo Tolstoy"), ("Gabriel García Márquez", ["Gabriel Garcia Marquez", "Otra"]),
+                     ("Liu Cixin", "Cixin Liu"), ("Paul Auster", ""), ("", "Paul Auster"), ("Haruki Murakami", "村上春樹")):
+            self.assertTrue(md.same_author(a, b), (a, b))
+        for a, b in (("Paul Auster", "Cassandra Clare"), ("Paul Auster", "Paul Kropp"), ("Paul Auster", ["Cassandra Clare", "Gemma Gallart"])):
+            self.assertFalse(md.same_author(a, b), (a, b))
+
     def test_title_matches(self):
         self.assertTrue(md.title_matches("El hobbit", "El Hobbit"))
         self.assertFalse(md.title_matches("El hobbit", "Hobbit. La desolación de Smaug"))
@@ -109,6 +118,28 @@ class TestCascada(unittest.TestCase):
         a = Fuente("a", por_titulo={"title": "Otro libro", "publisher": "X"})
         r = md.lookup([a], title="Dune", author="Frank Herbert")
         self.assertEqual(r["data"], {})
+
+    def test_mismo_titulo_de_otro_autor(self):
+        clare = {"title": "Ciudad de cristal", "creators": "Cassandra Clare", "cover": "http://x/clare.jpg"}
+        auster = {"title": "Ciudad de cristal", "creators": "Paul Auster", "cover": "http://x/auster.jpg"}
+        q = {"title": "Ciudad de cristal", "author": "Paul Auster"}
+        r = md.lookup([Fuente("a", por_titulo=clare), Fuente("b", por_titulo=auster)], **q)
+        self.assertEqual((r["data"]["cover"], r["sources"][0]["status"]), ("http://x/auster.jpg", "not_found"))
+        # ISBN mal registrado en la fuente: se busca allí por título y autor
+        r = md.lookup([Fuente("a", por_isbn=clare, por_titulo=auster)], isbn="9788433970831", **q)
+        self.assertEqual(r["data"]["cover"], "http://x/auster.jpg")
+        r = md.lookup([Fuente("a", por_isbn=clare, por_titulo=clare)], isbn="9788433970831", **q)
+        self.assertEqual(r["data"], {})
+
+    def test_open_library_portada_de_la_edicion(self):
+        # la portada de la obra (1) es de otro libro: vale la de la edición encontrada (2)
+        doc = {"title": "Ciudad de cristal", "author_name": ["Cassandra Clare"], "cover_i": 1, "publisher": ["Anagrama"],
+               "editions": {"docs": [{"title": "Ciudad de cristal", "cover_i": 2, "publisher": ["Destino"]}]}}
+        sin = {**doc, "editions": {"docs": [{"title": "Ciudad de cristal"}]}}
+        for docs, cover in (([doc], 2), ([sin, doc], 2), ([sin], 1)):
+            with mock.patch.object(md, "_json", return_value={"docs": docs}):
+                r = md.OpenLibrary().lookup("", "Ciudad De Cristal", "Cassandra Clare")
+            self.assertEqual(r["cover"], f"https://covers.openlibrary.org/b/id/{cover}-L.jpg")
 
     def test_no_se_cambia_el_isbn_que_ya_tiene(self):
         a = Fuente("a", por_isbn={"title": "Dune", "isbn": "9780306406157"})
