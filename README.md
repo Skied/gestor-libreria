@@ -19,6 +19,7 @@ Gestor de catálogo personal para **libros**, **juegos de mesa** y **videojuegos
 - **Préstamos** de libros físicos.
 - **Importación** desde Libib (CSV) y Calibre-Web (OPDS).
 - **Panel** con libros leídos por mes y crecimiento de la biblioteca.
+- **Resumen del año**: «Tu 2026 en libros», que aparece solo al empezar el año siguiente.
 - **App instalable** en el móvil (con HTTPS), que se puede consultar sin conexión.
 
 <p>

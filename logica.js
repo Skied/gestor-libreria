@@ -137,7 +137,63 @@
     }).filter((it) => it.title || it.isbn).map((it) => ({ ...it, title: it.title || `ISBN ${it.isbn}` }));
   }
 
-  const Logica = { STATUSES, norm, today, TITLE_NUM_RE, parseSeriesOrder, seriesIndex, compareInSeries, parseCsv, csvToItems };
+  // ---- resumen del año
+  // Nombre comparable: «Jennifer L Armentrout» = «Jennifer L. Armentrout»
+  const nameKey = (s) => norm(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  // Los más repetidos: [[nombre, veces]], con la forma más usada de cada nombre
+  function ranking(names, max) {
+    const by = new Map();
+    for (const n of names) {
+      const k = nameKey(n);
+      if (!k) continue;
+      const e = by.get(k) || { n: 0, forms: {} };
+      e.n++; e.forms[n] = (e.forms[n] || 0) + 1;
+      by.set(k, e);
+    }
+    const all = [...by.values()].map((e) => [Object.entries(e.forms).sort((a, b) => b[1] - a[1])[0][0], e.n]);
+    return { total: all.length, top: all.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, max) };
+  }
+  const pagesOf = (it) => parseInt(it.length, 10) || 0;
+  // Días de lectura contando el primero y el último; 0 si falta una fecha o están al revés
+  const readDays = (it) => {
+    const d = (Date.parse(it.readEnd) - Date.parse(it.readStart)) / 864e5 + 1;
+    return d >= 1 ? Math.round(d) : 0;
+  };
+  // Años con algún libro terminado, del más antiguo al más reciente
+  const finishedIn = (items, year = '') => items.filter((it) => it.readEnd && it.status !== 'abandoned' && it.readEnd.startsWith(year));
+  const yearsRead = (items) => [...new Set(finishedIn(items).map((it) => it.readEnd.slice(0, 4)))].sort();
+  /* Resumen de los libros terminados en un año. Se calcula al vuelo: si en enero apuntas
+   * uno que acabaste en diciembre, el resumen ya lo cuenta. */
+  function yearSummary(items, year) {
+    const books = finishedIn(items, year).sort((a, b) => a.readEnd.localeCompare(b.readEnd) || a.title.localeCompare(b.title));
+    const best = (list, value) => list.reduce((m, it) => (!m || value(it) > value(m) ? it : m), null);
+    const paged = books.filter(pagesOf);
+    const timed = books.filter(readDays);
+    const months = Array.from({ length: 12 }, (_, m) => books.filter((it) => +it.readEnd.slice(5, 7) === m + 1));
+    const top = Math.max(0, ...months.map((l) => l.length));
+    return {
+      year, books, months,
+      pages: paged.reduce((n, it) => n + pagesOf(it), 0),
+      withoutPages: books.length - paged.length,
+      previous: finishedIn(items, String(year - 1)).length,
+      busiest: top ? months.map((l, m) => (l.length === top ? m : -1)).filter((m) => m >= 0) : [],
+      avgDays: timed.length ? timed.reduce((n, it) => n + readDays(it), 0) / timed.length : 0,
+      longest: best(paged, pagesOf),
+      shortest: best(paged, (it) => -pagesOf(it)),
+      fastest: best(paged.filter(readDays), (it) => pagesOf(it) / readDays(it)),
+      authors: ranking(books.flatMap((it) => String(it.creators || '').split(',').map((s) => s.trim())), 5),
+      genres: ranking(books.flatMap((it) => it.genres || []).filter((g) => norm(g) !== 'translated'), 6),   // lo pone el traductor de EPUB
+      series: ranking(books.map((it) => it.group || ''), 5),
+      favourites: books.filter((it) => it.rating >= 4).sort((a, b) => b.rating - a.rating).slice(0, 6),
+    };
+  }
+  // Año cuyo resumen toca enseñar al abrir la app: el anterior, una vez, en enero o febrero
+  function pendingSummary(items, now, seen) {
+    const prev = String(+now.slice(0, 4) - 1);
+    return now.slice(5, 7) <= '02' && !(seen >= prev) && finishedIn(items, prev).length ? prev : '';
+  }
+
+  const Logica = { yearsRead, yearSummary, pendingSummary, readDays, STATUSES, norm, today, TITLE_NUM_RE, parseSeriesOrder, seriesIndex, compareInSeries, parseCsv, csvToItems };
   if (typeof module !== 'undefined' && module.exports) module.exports = Logica;
   else root.Logica = Logica;
 })(typeof window !== 'undefined' ? window : globalThis);

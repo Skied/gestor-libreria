@@ -6,7 +6,7 @@
 (() => {
   'use strict';
   // lógica sin DOM (CSV, series…): está en logica.js para poder probarla (tests/logica.test.js)
-  const { STATUSES, norm, parseSeriesOrder, seriesIndex, compareInSeries, parseCsv, csvToItems } = window.Logica;
+  const { STATUSES, norm, parseSeriesOrder, seriesIndex, compareInSeries, parseCsv, csvToItems, yearsRead, yearSummary, pendingSummary, readDays } = window.Logica;
 
   // ---------------------------------------------------------------- constantes
   const UI_KEY = 'biblioteca.ui.v1';
@@ -47,6 +47,7 @@
     ...stateSections(BOOK_STATES),
     prestamos: SECTIONS.prestamos,
     panel: SECTIONS.panel,
+    resumen: { label: 'Resumen del año', icon: '<i class="ic ic-sparkles"></i>' },
   };
   // Tipo de libro: novela convencional, novela ligera, manga o cómic
   const BOOK_KINDS = { novel: 'Novela', light_novel: 'Novela ligera', manga: 'Manga', comic: 'Cómic' };
@@ -223,7 +224,7 @@
 
   // ---------------------------------------------------------------- router
   // #/libros, #/libros/anadir, #/juegos-de-mesa/prestamos… · #/ajustes, #/ajustes/usuarios
-  const sections = { catalogo: renderLibrary, anadir: renderAdd, deseados: renderWishlist, proximos: renderUpcoming, colecciones: renderCollections, prestamos: renderLending, panel: renderDashboard };
+  const sections = { catalogo: renderLibrary, anadir: renderAdd, deseados: renderWishlist, proximos: renderUpcoming, colecciones: renderCollections, prestamos: renderLending, panel: renderDashboard, resumen: renderYearSummary };
 
   function route() {
     const [first, second] = location.hash.replace(/^#\/?/, '').split('/');
@@ -2194,6 +2195,7 @@
   }
 
   // ---------------------------------------------------------------- Panel
+  const bars = (rows) => { const max = Math.max(1, ...rows.map((r) => r[1])); return rows.map(([l, n]) => `<div class="bar-row"><span>${esc(l)}</span><div class="bar"><div style="width:${(n / max) * 100}%"></div></div><b>${n}</b></div>`).join(''); };
   function renderDashboard(root) {
     const items = groupItems();
     const count = (fn) => items.filter(fn).length;
@@ -2207,7 +2209,6 @@
     items.forEach((i) => (i.genres || []).forEach((t) => (tagCount[t] = (tagCount[t] || 0) + 1)));
     const topTags = Object.entries(tagCount).sort((a, b) => b[1] - a[1]).slice(0, 8);
     const rated = items.filter((i) => i.rating);
-    const bars = (rows) => { const max = Math.max(1, ...rows.map((r) => r[1])); return rows.map(([l, n]) => `<div class="bar-row"><span>${esc(l)}</span><div class="bar"><div style="width:${(n / max) * 100}%"></div></div><b>${n}</b></div>`).join(''); };
     root.innerHTML = `
       <h1>Panel · ${T().group}</h1>
       ${isBook ? readingChartsHtml(items, root.clientWidth - 42) : ''}
@@ -2227,6 +2228,73 @@
       </div>`;
     root.onclick = (e) => { const el = e.target.closest('[data-item]'); if (el) { e.preventDefault(); openItem(el.dataset.item, idsIn(root)); } };
     if (isBook) bindReadingCharts(root);
+  }
+
+  // ---------------------------------------------------------------- Resumen del año
+  function renderYearSummary(root) {
+    const items = groupItems('book');
+    const years = yearsRead(items);
+    const now = today().slice(0, 4);
+    const u = ui();
+    if (!years.length) {
+      root.innerHTML = '<h1>Resumen del año</h1><div class="card empty"><p>Todavía no hay libros terminados. Pon la fecha de fin de lectura en la ficha de un libro y aquí saldrá tu año.</p></div>';
+      return;
+    }
+    const year = years.includes(u.summaryYear) ? u.summaryYear : years[years.length - 1];
+    if (year < now && !(u.summarySeen >= year)) { u.summarySeen = year; save(); }
+    const s = yearSummary(items, year);
+    const n = s.books.length;
+    const num = (v) => v.toLocaleString('es-ES');
+    const libros = (v) => `${v} libro${v === 1 ? '' : 's'}`;
+    const diff = n - s.previous;
+    const at = years.indexOf(year);
+    const day = (iso) => `${+iso.slice(8, 10)} de ${MONTHS_LONG[+iso.slice(5, 7) - 1]}`;
+    const fact = (label, it, detail) => (it ? `<a href="#" class="year-fact" data-item="${it.id}">${coverHtml(it)}<span><small>${label}</small><b>${esc(it.title)}</b><span class="muted">${detail}</span></span></a>` : '');
+    const card = (title, r) => (r.top.length ? `<div class="card"><h2>${title}</h2>${bars(r.top)}</div>` : '');
+    const covers = (list) => `<div class="year-covers">${list.map((it) => `<a href="#" data-item="${it.id}" title="${esc(it.title)}" aria-label="${esc(it.title)}">${coverHtml(it)}</a>`).join('')}</div>`;
+    root.innerHTML = `
+      <div class="chart-head">
+        <h1>Tu ${year} en libros</h1>
+        <div class="year-pick" role="group" aria-label="Año">
+          <button class="icon-btn" data-year="${years[at - 1] || ''}" ${at > 0 ? '' : 'disabled'} aria-label="Año anterior">‹</button>
+          <select id="summaryYear" aria-label="Año">${years.slice().reverse().map((y) => `<option ${y === year ? 'selected' : ''}>${y}</option>`).join('')}</select>
+          <button class="icon-btn" data-year="${years[at + 1] || ''}" ${at < years.length - 1 ? '' : 'disabled'} aria-label="Año siguiente">›</button>
+        </div>
+      </div>
+      ${year === now ? '<p class="muted">El año aún no ha terminado: esto es lo que llevas hasta hoy.</p>' : ''}
+      <div class="stats">
+        <div class="stat"><div class="n">${n}</div><div class="l">Leídos</div>${s.previous ? `<div class="muted">${diff >= 0 ? '+' : '−'}${Math.abs(diff)} respecto a ${year - 1}</div>` : ''}</div>
+        ${s.pages ? `<div class="stat"><div class="n">${num(s.pages)}</div><div class="l">Páginas</div>${s.withoutPages ? `<div class="muted">sin contar ${libros(s.withoutPages)} sin ese dato</div>` : ''}</div>` : ''}
+        <div class="stat"><div class="n">${s.authors.total}</div><div class="l">Autores</div></div>
+        ${s.avgDays ? `<div class="stat"><div class="n">${s.avgDays.toLocaleString('es-ES', { maximumFractionDigits: 1 })}</div><div class="l">Días por libro</div></div>` : ''}
+        <div class="stat"><div class="n">${s.months[s.busiest[0]].length}</div><div class="l">Tu mejor mes</div><div class="muted">${s.busiest.map((m) => MONTHS_LONG[m]).join(', ')}</div></div>
+      </div>
+      <div class="card chart-card"><h2>Momentos del año</h2><div class="year-facts">
+        ${fact('El primero', s.books[0], day(s.books[0].readEnd))}
+        ${n > 1 ? fact(year === now ? 'El último, de momento' : 'El último', s.books[n - 1], day(s.books[n - 1].readEnd)) : ''}
+        ${fact('El más largo', s.longest, s.longest && `${num(parseInt(s.longest.length, 10))} páginas`)}
+        ${s.shortest !== s.longest ? fact('El más corto', s.shortest, s.shortest && `${num(parseInt(s.shortest.length, 10))} páginas`) : ''}
+        ${fact('El que devoraste', s.fastest, s.fastest && `${num(parseInt(s.fastest.length, 10))} páginas en ${readDays(s.fastest) === 1 ? 'un día' : `${readDays(s.fastest)} días`}`)}
+      </div></div>
+      ${s.favourites.length ? `<div class="card chart-card"><h2>Los que más te gustaron</h2>${covers(s.favourites)}</div>` : ''}
+      <div class="two-col">${card('Autores más leídos', s.authors)}${card('Géneros', s.genres)}${card('Series', s.series)}</div>
+      <div class="card chart-card year-wall"><h2>Mes a mes</h2>
+        ${s.months.map((l, m) => (l.length ? `<h3>${MONTHS_LONG[m]} <span class="muted">${libros(l.length)}</span></h3>${covers(l)}` : '')).join('')}
+      </div>`;
+    const setYear = (y) => { if (!y) return; ui().summaryYear = y; save(); renderYearSummary(root); };
+    $('#summaryYear', root).onchange = (e) => setYear(e.target.value);
+    $$('.year-pick [data-year]', root).forEach((b) => (b.onclick = () => setYear(b.dataset.year)));
+    root.onclick = (e) => { const el = e.target.closest('[data-item]'); if (el) { e.preventDefault(); openItem(el.dataset.item, idsIn(root)); } };
+  }
+
+  // Al empezar el año, la app se abre una vez por el resumen del que acaba de terminar.
+  // Si se entra por un enlace a otra sección se respeta, y se enseña la próxima vez.
+  function showPendingSummary() {
+    if (!['', '#/', link('catalogo', 'book'), link('catalogo', 'boardgame'), link('catalogo', 'videogame')].includes(location.hash)) return;
+    const year = pendingSummary(groupItems('book'), today(), ui().summarySeen);
+    if (!year) return;
+    ui().summaryYear = year;
+    location.replace(link('resumen', 'book'));
   }
 
   // ---------------------------------------------------------------- Panel: gráficas de lectura
@@ -2663,7 +2731,7 @@
   loadMetaSources();
   loadBgSources();
   loadVgSources();
-  reload().then(migrateLegacy).then(() => { save(); if (!location.hash) location.replace(link('catalogo')); route(); }).catch(() => {
+  reload().then(migrateLegacy).then(() => { showPendingSummary(); save(); if (!location.hash) location.replace(link('catalogo')); route(); }).catch(() => {
     $('#app').innerHTML = `<div class="card empty"><div class="big"><i class="ic ic-plug"></i></div><h2>No se puede conectar con el servidor</h2>
       <p>Arranca la aplicación con <code>python3 server.py</code> y abre <a href="http://localhost:8000">http://localhost:8000</a>.</p></div>`;
   });

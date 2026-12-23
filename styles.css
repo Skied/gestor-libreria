@@ -557,6 +557,21 @@ details.card .gap { box-shadow: none; padding: 4px 0; }
 .check-row input { margin-top: 3px; }
 #modalBody h3 { font-size: 15px; margin: 12px 0 8px; }
 
+/* ---------- Resumen del año ---------- */
+.stat .muted { font-size: 13px; margin-top: 2px; }
+.year-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+.year-fact { display: flex; gap: 12px; align-items: center; color: var(--text); min-width: 0; }
+.year-fact .cover-img { width: 58px; flex: none; border-radius: 6px; }
+.year-fact > span { display: grid; gap: 2px; min-width: 0; font-size: 13px; }
+.year-fact small { color: var(--muted); font-weight: 700; }
+.year-fact b { font-size: 14px; overflow-wrap: anywhere; }
+.year-covers { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 10px; }
+.year-covers .cover-img { border-radius: 6px; }
+.year-fact .cover-fallback, .year-covers .cover-fallback { font-size: 10px; padding: 4px; overflow: hidden; }
+.year-wall { margin-top: 18px; }
+.year-wall h3 { margin: 16px 0 8px; font-size: 15px; text-transform: capitalize; }
+.year-wall h3 .muted { font-size: 13px; font-weight: 400; text-transform: none; }
+
 /* ---------- Panel: gráficas de lectura ---------- */
 .chart-card { margin-bottom: 18px; }
 .chart-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 10px 20px; margin-bottom: 8px; }

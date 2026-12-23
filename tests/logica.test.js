@@ -124,3 +124,52 @@ test('Orden dentro de una serie', () => {
 test('norm: sin tildes ni mayúsculas', () => {
   assert.equal(L.norm('Ñandú CÓMIC'), 'nandu comic');
 });
+
+// ---- resumen del año
+const leido = (readEnd, extra = {}) => ({ title: 'T' + readEnd, creators: '', length: '', genres: [], group: '', rating: 0, readStart: '', status: 'completed', readEnd, ...extra });
+
+test('Resumen: solo los terminados ese año, sin abandonados', () => {
+  const s = L.yearSummary([leido('2026-01-01'), leido('2026-12-31'), leido('2025-12-31'), leido('2027-01-01'), leido(''),
+    leido('2026-05-01', { status: 'abandoned' })], '2026');
+  assert.deepEqual(s.books.map((b) => b.readEnd), ['2026-01-01', '2026-12-31']);
+  assert.equal(s.previous, 1);
+  assert.deepEqual(s.busiest, [0, 11]);   // empate: los dos meses
+});
+
+test('Resumen: páginas, el más largo y el leído a mejor ritmo', () => {
+  const s = L.yearSummary([
+    leido('2026-02-10', { title: 'largo', length: '900', readStart: '2026-02-01' }),    // 90 al día
+    leido('2026-03-02', { title: 'veloz', length: '400', readStart: '2026-03-01' }),    // 200 al día
+    leido('2026-03-05', { title: 'sin páginas', readStart: '2026-03-05' }),
+    leido('2026-04-01', { title: 'al revés', length: '100', readStart: '2026-04-09' }),
+  ], '2026');
+  assert.deepEqual([s.pages, s.withoutPages], [1400, 1]);
+  assert.deepEqual([s.longest.title, s.shortest.title, s.fastest.title], ['largo', 'al revés', 'veloz']);
+  assert.equal(s.avgDays, (10 + 2 + 1) / 3);   // las fechas al revés no cuentan
+});
+
+test('Resumen: junta el mismo autor escrito de dos formas y no cuenta «Translated»', () => {
+  const s = L.yearSummary([
+    leido('2026-01-01', { creators: 'Jennifer L Armentrout', genres: ['Fantasy', 'Translated'] }),
+    leido('2026-01-02', { creators: 'Jennifer L. Armentrout, Otra' }),
+    leido('2026-01-03', { creators: 'Jennifer L. Armentrout' }),
+  ], '2026');
+  assert.deepEqual(s.authors, { total: 2, top: [['Jennifer L. Armentrout', 3], ['Otra', 1]] });
+  assert.deepEqual(s.genres.top, [['Fantasy', 1]]);
+});
+
+test('Resumen: aguanta un año con un libro sin ningún dato', () => {
+  const s = L.yearSummary([leido('2026-06-01')], '2026');
+  assert.deepEqual([s.pages, s.avgDays, s.longest, s.fastest, s.authors.total], [0, 0, null, null, 0]);
+});
+
+test('El resumen se enseña una vez, en enero o febrero, si hubo lecturas', () => {
+  const libros = [leido('2026-06-01')];
+  assert.equal(L.pendingSummary(libros, '2027-01-01', undefined), '2026');
+  assert.equal(L.pendingSummary(libros, '2027-02-28', '2025'), '2026');
+  assert.equal(L.pendingSummary(libros, '2027-01-02', '2026'), '');      // ya visto
+  assert.equal(L.pendingSummary(libros, '2027-03-01', undefined), '');
+  assert.equal(L.pendingSummary(libros, '2026-12-31', undefined), '');
+  assert.equal(L.pendingSummary([], '2027-01-01', undefined), '');
+  assert.deepEqual(L.yearsRead([...libros, leido('2024-01-01')]), ['2024', '2026']);
+});
