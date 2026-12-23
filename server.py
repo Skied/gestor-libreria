@@ -371,6 +371,12 @@ class Database:
         self.read("SELECT 1")
         return {"status": "ok"}
 
+    def summary(self):
+        """Libros de la biblioteca por estado, sin los deseados (para la tarjeta de Homepage)."""
+        n = {r["status"]: r["n"] for r in self.read(
+            "SELECT status, COUNT(*) AS n FROM items WHERE type = 'book' AND owned = 1 GROUP BY status")}
+        return {s: n.get(s, 0) for s in ("notbegun", "inprogress", "completed", "abandoned")}
+
     def get_item(self, id_):
         rows = self.read(ITEM_SELECT + " WHERE i.id = ?", (id_,))
         if not rows:
@@ -1651,6 +1657,7 @@ def build_routes(db, start_tasks=False):
         return deco
 
     route("GET", "/health")(lambda body: db.health())
+    route("GET", "/summary")(lambda body: db.summary())
     route("GET", "/state")(lambda body: db.state())
     route("GET", "/export")(lambda body: db.state())
     route("POST", "/collections")(lambda body: db.create_collection(body))

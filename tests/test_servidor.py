@@ -410,6 +410,16 @@ class TestApi(Base):
         self.assertEqual(self.pedir("PUT", "/api/weekly", {"day": 7})[0], 400)
         self.assertEqual(self.pedir("GET", "/api/weekly")[1]["time"], "07:30")   # se guardó
 
+    def test_resumen_de_libros(self):
+        self.arrancar()
+        self.assertEqual(self.pedir("GET", "/api/summary")[1]["notbegun"], 0)
+        juegos = next(c["id"] for c in self.pedir("GET", "/api/state")[1]["collections"] if c["type"] == "videogame")
+        for datos in ({"title": "A"}, {"title": "B"}, {"title": "C", "readStart": "2026-01-02"},
+                      {"title": "Deseado", "owned": False}, {"title": "Hades", "collectionId": juegos}):
+            self.assertLess(self.pedir("POST", "/api/items", {"collectionId": self.libros, **datos})[0], 300)
+        self.assertEqual(self.pedir("GET", "/api/summary"),
+                         (200, {"notbegun": 2, "inprogress": 1, "completed": 0, "abandoned": 0}))
+
     def test_con_contrasena(self):
         self.arrancar(("ana", "secreta"))
         self.assertEqual(self.pedir("GET", "/api/health")[0], 200)     # el healthcheck no la pide
