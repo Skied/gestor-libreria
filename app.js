@@ -24,12 +24,18 @@
     completed: { label: 'Leído', slug: 'leido', icon: '<i class="dot dot-completed"></i>' },
     abandoned: { label: 'Abandonado', slug: 'abandonado', icon: '<i class="dot dot-abandoned"></i>' },
   };
-  // Submenú lateral de cada grupo. En la librería las colecciones se sustituyen
-  // por colecciones predefinidas, una por estado de lectura.
+  // Juegos de mesa y videojuegos: el estado se elige en la ficha (nombres de STATUSES)
+  const GAME_STATES = Object.fromEntries(Object.entries({ notbegun: 'pendiente', inprogress: 'en-curso', completed: 'completado', abandoned: 'abandonado' })
+    .map(([k, slug]) => [k, { label: STATUSES[k], slug, icon: `<i class="dot dot-${k}"></i>` }]));
+  // una entrada del submenú por estado: { slug: { label, icon, status } }
+  const stateSections = (states) => Object.fromEntries(Object.entries(states).map(([k, st]) => [st.slug, { label: st.label, icon: st.icon, status: k }]));
+  // Submenú lateral, con el mismo orden en los tres grupos: catálogo, alta, lo propio del
+  // grupo (deseados y próximos en libros, colecciones en juegos), estados, préstamos y panel.
   const SECTIONS = {
     catalogo: { label: 'Catálogo', icon: '<i class="ic ic-grid"></i>' },
     anadir: { label: 'Añadir ítems', icon: '<i class="ic ic-plus"></i>' },
     colecciones: { label: 'Colecciones', icon: '<i class="ic ic-folders"></i>' },
+    ...stateSections(GAME_STATES),
     prestamos: { label: 'Préstamos', icon: '<i class="ic ic-upload"></i>' },
     panel: { label: 'Panel', icon: '<i class="ic ic-chart"></i>' },
   };
@@ -38,7 +44,7 @@
     anadir: SECTIONS.anadir,
     deseados: { label: 'Deseados', icon: '<i class="ic ic-wand"></i>', wish: true },
     proximos: { label: 'Próximos lanzamientos', icon: '<i class="ic ic-calendar"></i>', upcoming: true },
-    ...Object.fromEntries(Object.entries(BOOK_STATES).map(([k, st]) => [st.slug, { label: st.label, icon: st.icon, status: k }])),
+    ...stateSections(BOOK_STATES),
     prestamos: SECTIONS.prestamos,
     panel: SECTIONS.panel,
   };
@@ -245,7 +251,7 @@
   }
   let currentSection = '';
   let readPeriodNext = null; // periodo de lectura (AAAA o AAAA-MM) que pide el panel al ir a «Leído»
-  let fixedStatus = ''; // colección predefinida de la librería (Pendiente, Leyendo…)
+  let fixedStatus = ''; // vista de un estado (Pendiente, Leyendo… o, en juegos y videojuegos, En curso, Completado…)
   let filtersOpen = false; // en el móvil, el panel de filtros se pliega tras el botón junto al buscador
   window.addEventListener('hashchange', () => { closeModal(); setNav(false); route(); });
 
@@ -285,7 +291,7 @@
     const items = groupItems(g);
     const n = items.length;
     nav.innerHTML = `<div class="side-title">${TYPES[g].icon} ${TYPES[g].group}<small>${n} ítem${n === 1 ? '' : 's'}</small></div>
-      ${Object.entries(sectionsFor(g)).map(([k, s]) => `${s.status && s.status === 'notbegun' ? '<div class="side-sep">Estado de lectura</div>' : ''}
+      ${Object.entries(sectionsFor(g)).map(([k, s]) => `${s.status && s.status === 'notbegun' ? '<div class="side-sep">Estados</div>' : ''}
         <a href="${link(k, g)}" class="${k === active ? 'active' : ''}"><span class="side-icon">${s.icon}</span> ${s.label}${s.status ? `<span class="side-count">${items.filter((i) => i.status === s.status).length}</span>` : s.wish ? `<span class="side-count">${wishItems().length}</span>` : s.upcoming ? `<span class="side-count">${upcomingList().length}</span>` : ''}</a>`).join('')}`;
   }
 
@@ -383,7 +389,7 @@
     const isBook = group() === 'book';
     const cid = isBook ? '' : currentCollectionId();
     let list = groupItems().filter((it) =>
-      (isBook || u.allCollections || it.collectionId === cid) &&
+      (isBook || fixedStatus || u.allCollections || it.collectionId === cid) && // las vistas de estado abarcan todas las colecciones
       (fixedStatus ? it.status === fixedStatus : !u.status || it.status === u.status) &&
       (!isBook || u.view !== 'summary' || it.physical) && // «Mi librería»: solo libros físicos
       (!u.tag || it.tags.includes(u.tag)) &&
@@ -416,7 +422,7 @@
         <p>Crea tu primera colección para empezar a catalogar.</p><a class="btn" href="${link('colecciones')}">Crear colección</a></div>`;
       return;
     }
-    const scope = groupItems().filter((it) => (isBook || u.allCollections || it.collectionId === cid) && (!fixedStatus || it.status === fixedStatus) && (!u.author || authorsOf(it).some((a) => norm(a) === norm(u.author))));
+    const scope = groupItems().filter((it) => (isBook || fixedStatus || u.allCollections || it.collectionId === cid) && (!fixedStatus || it.status === fixedStatus) && (!u.author || authorsOf(it).some((a) => norm(a) === norm(u.author))));
     const allTags = [...new Set(scope.flatMap((it) => it.tags))].sort((a, b) => a.localeCompare(b, 'es'));
     const allGenres = [...new Set(scope.flatMap((it) => it.genres || []))].sort((a, b) => a.localeCompare(b, 'es'));
     const preLetter = visibleItems({ ignoreLetter: true });
@@ -433,7 +439,7 @@
     root.innerHTML = `
       <div class="toolbar">
         <div class="search-wrap">
-          <input class="input" id="q" type="search" placeholder="${isBook ? `Buscar en ${fixedStatus ? '«' + names[fixedStatus] + '»' : 'todos los libros'}` : `Buscar ${T().plural.toLowerCase()} en ${u.allCollections ? 'todas las colecciones' : 'la colección'}`}…" value="${esc(u.q)}" autocomplete="off">
+          <input class="input" id="q" type="search" placeholder="${isBook || fixedStatus ? `Buscar en ${fixedStatus ? '«' + names[fixedStatus] + '»' : 'todos los libros'}` : `Buscar ${T().plural.toLowerCase()} en ${u.allCollections ? 'todas las colecciones' : 'la colección'}`}…" value="${esc(u.q)}" autocomplete="off">
           <div class="search-help" id="searchHelp" hidden>
             <b>Operadores de búsqueda</b>
             <div><code>title:dune</code> título · <code>author:orwell</code> autor/creador</div>
@@ -443,8 +449,8 @@
           </div>
         </div>
         <button class="filters-btn${activeFilters ? ' has' : ''}" id="filtersBtn" type="button" aria-controls="filtersPanel" aria-expanded="${filtersOpen}" title="Filtros y orden"><i class="ic ic-sliders"></i>${activeFilters ? `<span class="filters-n">${activeFilters}</span>` : ''}</button>
-        ${isBook
-          ? `<div class="collection-title">${u.author ? `<i class="ic ic-pen"></i> ${esc(u.author)}${fixedStatus ? ` · ${names[fixedStatus]}` : ''}` : fixedStatus ? `${BOOK_STATES[fixedStatus].icon} ${names[fixedStatus]}` : `<i class="ic ic-${VIEWS[u.view]?.[0] || 'grid'}"></i> <span class="ct-text">${VIEWS[u.view]?.[1] || 'Portadas'}</span>`}</div>`
+        ${isBook || fixedStatus
+          ? `<div class="collection-title">${u.author ? `<i class="ic ic-pen"></i> ${esc(u.author)}${fixedStatus ? ` · ${names[fixedStatus]}` : ''}` : fixedStatus ? `<i class="dot dot-${fixedStatus}"></i> ${names[fixedStatus]}` : `<i class="ic ic-${VIEWS[u.view]?.[0] || 'grid'}"></i> <span class="ct-text">${VIEWS[u.view]?.[1] || 'Portadas'}</span>`}</div>`
           : `<div class="collection-title" title="Cambiar de colección">
           <i class="ic ic-folder"></i> <select id="collSel">${groupCollections().map((c) => `<option value="${c.id}" ${c.id === cid ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
         </div>`}
@@ -472,7 +478,7 @@
         ${isBook && u.view === 'series' ? `<select id="fSeries"><option value="">Todas las series</option>${Object.entries(SERIES_FILTER).map(([k, v]) => `<option value="${k}" ${u.seriesState === k ? 'selected' : ''}>${v}</option>`).join('')}</select>` : ''}
         <select id="fGenre"><option value="">Todos los géneros</option>${allGenres.map((t) => `<option ${u.genre === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
         ${allTags.length || u.tag ? `<select id="fTag"><option value="">Todas las etiquetas</option>${allTags.map((t) => `<option ${u.tag === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : ''}
-        ${isBook ? '' : `<label class="muted" style="font-size:13px;display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="allColl" ${u.allCollections ? 'checked' : ''}> Buscar en todas las colecciones</label>`}
+        ${isBook || fixedStatus ? '' : `<label class="muted" style="font-size:13px;display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="allColl" ${u.allCollections ? 'checked' : ''}> Buscar en todas las colecciones</label>`}
         <span style="flex:1"></span>
         <a class="btn small" href="${link('anadir')}">+ Añadir ${T().plural.toLowerCase()}</a>
       </div>

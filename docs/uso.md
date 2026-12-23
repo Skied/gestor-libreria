@@ -53,6 +53,7 @@ En lugar de colecciones, los libros tienen cuatro colecciones predefinidas segú
 ## Juegos de mesa y videojuegos
 
 - **Juegos de mesa por código de barras:** al escanear (con la cámara) o escribir el EAN/UPC se consulta **GameUPC**, que lo traduce a un juego de BoardGameGeek. Si el código está verificado se abre la ficha ya rellena; si no, eliges entre los candidatos (con portada y % de confianza) o buscas por nombre. Con `BIBLIOTECA_BGG_TOKEN`, **BoardGameGeek** añade diseñadores, editorial, duración, descripción y categorías, permite buscar por nombre y activa **Completar metadatos** en la ficha del juego.
+- **Estados:** en los dos grupos, el menú lateral tiene una vista por estado (**Pendiente**, **En curso**, **Completado** y **Abandonado**) con su número de juegos. Cada una reúne los juegos de todas las colecciones; el estado se elige al editar la ficha.
 - **Videojuegos por nombre:** en *Añadir ítems → Buscar* se escribe el nombre y se busca en **IGDB**; al elegir uno se abre la ficha con carátula, plataformas (en *Plataforma*: deja solo la tuya), editora, fecha, géneros, descripción (en inglés) y duración en horas (la media de partida rápida de IGDB, la más cercana a la historia principal). En la ficha, **Completar metadatos** hace lo mismo con un juego ya añadido. Necesita `BIBLIOTECA_IGDB_CLIENT_ID` y `BIBLIOTECA_IGDB_CLIENT_SECRET`; sin ellos se añaden a mano. No se busca por código de barras.
 
 ## Añadir desde Amazon
