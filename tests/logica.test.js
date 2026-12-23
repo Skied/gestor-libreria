@@ -173,3 +173,42 @@ test('El resumen se enseña una vez, en enero o febrero, si hubo lecturas', () =
   assert.equal(L.pendingSummary([], '2027-01-01', undefined), '');
   assert.deepEqual(L.yearsRead([...libros, leido('2024-01-01')]), ['2024', '2026']);
 });
+
+// ---- recomendar
+const pend = (id, x = {}) => ({ id, type: 'book', title: id, creators: '', genres: [], group: '', seriesOrder: '', status: 'notbegun', rating: 0, readEnd: '', added: '2026-01-01', publishDate: '', ...x });
+const acabado = (id, x = {}) => pend(id, { status: 'completed', readEnd: '2026-06-01', ...x });
+const ids = (xs) => xs.map((x) => x.it.id);
+
+test('recomendar: de cada serie, solo el que toca', () => {
+  const s = (id, group, n, x = {}) => pend(id, { group, seriesOrder: n, ...x });
+  const r = L.recomendar([
+    acabado('A1', { group: 'A', seriesOrder: '1' }), s('A2', 'A', '2'), s('A3', 'A', '3'),
+    s('B1', 'B', '1'), s('B2', 'B', '2'),                                             // sin empezar: el primero
+    s('C2', 'C', '2'),                                                                // falta el primero
+    acabado('D1', { group: 'D', seriesOrder: '1' }), s('D3', 'D', '3'),                 // falta el 2
+    s('E1', 'E', '1', { status: 'inprogress' }), s('E2', 'E', '2'),                   // ya va por ella
+    acabado('F6', { group: 'F', seriesOrder: '6' }), s('F6bis', 'F', '6'),              // duplicado de uno leído
+  ], { hoy: '2026-12-23' });
+  assert.deepEqual(ids(r.serie), ['A2']);
+  assert.match(r.serie[0].motivos[0], /Has terminado 1 libro de «A»; el último, el 01\/06\/2026/);
+  assert.deepEqual(ids(r.espera).sort(), ['A2', 'B1']);
+});
+
+test('recomendar: el gusto sale de lo terminado, no del género más común', () => {
+  const r = L.recomendar([
+    ...[1, 2, 3].map((n) => acabado('r' + n, { genres: ['Romance'], creators: 'Ana' })), acabado('f1', { genres: ['Fantasy'] }),
+    ...Array.from({ length: 30 }, (_, n) => pend('f' + (n + 10), { genres: ['Fantasy'] })), pend('R', { genres: ['Romance'], creators: 'Eva' }), pend('X', { genres: ['Terror'] }),
+  ], { hoy: '2026-12-23' });
+  assert.equal(r.gusto[0].it.id, 'R');
+  assert.deepEqual(r.gusto[0].motivos, ['Has terminado 3 libros de Romance']);
+  assert.ok(!ids(r.gusto).includes('X'));             // sin nada en común no se dice que sea a tu gusto
+});
+
+test('recomendar: lo que más espera primero, sin prestados ni ya leídos; en videojuegos la plataforma no es autor', () => {
+  const r = L.recomendar([pend('nuevo', { added: '2026-12-01' }), pend('viejo', { added: '2025-01-01' }), pend('prestado', { added: '2024-01-01' }),
+    acabado('Dune', { creators: 'Frank Herbert' }), pend('otra', { title: 'Dune', creators: 'Frank Herbert' })], { disponible: (it) => it.id !== 'prestado' });
+  assert.deepEqual(ids(r.espera), ['viejo', 'nuevo']);
+  const v = (id, x) => pend(id, { type: 'videogame', creators: 'Nintendo Switch', ...x });
+  assert.deepEqual(L.recomendar([v('a', { status: 'completed' }), v('b')]).gusto, []);
+  assert.deepEqual(L.recomendar([]), { serie: [], gusto: [], espera: [] });
+});

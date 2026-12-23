@@ -193,7 +193,89 @@
     return now.slice(5, 7) <= '02' && !(seen >= prev) && finishedIn(items, prev).length ? prev : '';
   }
 
-  const Logica = { yearsRead, yearSummary, pendingSummary, readDays, STATUSES, norm, today, TITLE_NUM_RE, parseSeriesOrder, seriesIndex, compareInSeries, parseCsv, csvToItems };
+  // ---- ¿qué leo / a qué juego ahora?
+  // Reparte los pendientes que se pueden empezar en tres listas, cada una con su motivo:
+  //   serie:   el siguiente de una serie que ya has empezado (la más reciente primero)
+  //   gusto:   por los géneros y autores de lo que has terminado
+  //   espera:  lo que más tiempo lleva en la biblioteca
+  // `disponible(it)` deja fuera, por ejemplo, lo prestado. Cada elemento: { it, motivos: [texto] }.
+  const SIN_GENERO = new Set(['translated', 'fiction', 'general']);
+  function recomendar(items, { hoy = today(), disponible = () => true } = {}) {
+    const fecha = (f) => String(f).split('-').reverse().join('/');
+    // solo el primero: los demás suelen ser traductores o ilustradores (y en videojuegos es la plataforma)
+    const autores = (it) => (it.type === 'videogame' ? [] : [String(it.creators || '').split(',')[0].trim()].filter(Boolean));
+    const cuantos = (n) => `${n} ${items[0].type === 'book' ? 'libro' : 'juego'}${n === 1 ? '' : 's'}`;
+    const generos = (it) => [...new Set((it.genres || []).map(norm))].filter((g) => !SIN_GENERO.has(g));
+    const obra = (it) => nameKey(it.title) + '|' + nameKey(autores(it)[0]);
+    const hechos = items.filter((it) => it.status === 'completed');
+    const obrasHechas = new Set(hechos.map(obra));
+
+    // gusto: qué parte de cada género de la biblioteca se ha terminado (así no gana siempre el más común)
+    const dias = (f) => Math.max(0, (Date.parse(hoy) - Date.parse(f)) / 864e5);
+    const peso = (it) => {
+      if (it.status === 'abandoned') return -0.7;
+      if (it.status === 'inprogress') return 0.6;
+      if (it.status !== 'completed') return 0;
+      const nota = +it.rating ? (it.rating - 2.5) / 1.7 : 1;
+      return nota * (it.readEnd ? 0.35 + 0.65 * Math.exp(-dias(it.readEnd) / 180) : 1);
+    };
+    const porGenero = {}, porAutor = {};
+    for (const it of items) {
+      const w = peso(it), fin = it.status === 'completed' ? 1 : 0;
+      for (const g of generos(it)) { const x = (porGenero[g] ||= { w: 0, hay: 0, fin: 0 }); x.w += w; x.hay++; x.fin += fin; }
+      for (const a of autores(it)) { const x = (porAutor[nameKey(a)] ||= { w: 0, fin: 0 }); x.w += w; x.fin += fin; }
+    }
+    const valor = (g) => porGenero[g].w / (porGenero[g].hay + 3);
+    const afinidad = (it) => {
+      const g = generos(it).map(valor).sort((a, b) => b - a).slice(0, 3);
+      const a = Math.max(0, ...autores(it).map((x) => porAutor[nameKey(x)].w));
+      return (g.length ? g.reduce((s, x) => s + x, 0) / g.length : 0) + 0.5 * Math.min(1, a / 2);
+    };
+    const porGusto = (it) => {
+      const out = [];
+      const a = autores(it).filter((x) => porAutor[nameKey(x)].fin && porAutor[nameKey(x)].w > 0).sort((x, y) => porAutor[nameKey(y)].fin - porAutor[nameKey(x)].fin)[0];
+      if (a) out.push(`Has terminado ${cuantos(porAutor[nameKey(a)].fin)} de ${a}`);
+      const g = (it.genres || []).filter((x) => porGenero[norm(x)]?.fin && valor(norm(x)) > 0).sort((x, y) => valor(norm(y)) - valor(norm(x)))[0];
+      if (g) out.push(`Has terminado ${cuantos(porGenero[norm(g)].fin)} de ${g}`);
+      return out;
+    };
+
+    // qué se puede empezar: lo suelto y, de cada serie, solo el que toca
+    const series = new Map(), sueltos = [], siguientes = [];
+    for (const it of items) {
+      const k = it.group ? nameKey(it.group) : '';
+      if (k) series.set(k, [...(series.get(k) || []), it]);
+      else if (it.status === 'notbegun' && !obrasHechas.has(obra(it))) sueltos.push(it);
+    }
+    for (const lista of series.values()) {
+      if (lista.some((it) => it.status === 'inprogress' || it.status === 'abandoned')) continue;
+      const leidos = lista.filter((it) => it.status === 'completed');
+      const nums = leidos.map(seriesIndex).filter((n) => n !== null);
+      const quedan = lista.filter((it) => it.status === 'notbegun' && !obrasHechas.has(obra(it)) && !nums.includes(seriesIndex(it))).sort(compareInSeries);
+      if (!quedan.length) continue;
+      if (!leidos.length) {
+        const n = seriesIndex(quedan[0]);
+        if (n === null || n <= 1) sueltos.push(quedan[0]);   // si falta el primero, no se propone la serie
+        continue;
+      }
+      const tope = nums.length ? Math.max(...nums) : null;
+      const it = (tope !== null && quedan.find((x) => seriesIndex(x) > tope)) || quedan[0];
+      if (tope !== null && seriesIndex(it) - tope > 1) continue;   // falta alguno por medio
+      const ultimo = leidos.map((x) => x.readEnd || '').sort().pop();
+      siguientes.push({ it, ultimo, n: leidos.length,
+        motivos: [`Has terminado ${cuantos(leidos.length)} de «${it.group}»${ultimo ? `; el último, el ${fecha(ultimo)}` : ''}`] });
+    }
+    const libres = sueltos.filter(disponible);
+    const serie = siguientes.filter((x) => disponible(x.it)).sort((a, b) => b.ultimo.localeCompare(a.ultimo) || b.n - a.n);
+    const conGusto = libres.map((it) => ({ it, v: afinidad(it), motivos: porGusto(it) })).filter((x) => x.motivos.length).sort((a, b) => b.v - a.v);
+    const espera = [...libres, ...serie.map((x) => x.it)].filter((it) => it.added)
+      .map((it) => ({ it, v: afinidad(it), motivos: [`En tu biblioteca desde el ${fecha(it.added)}`, ...porGusto(it).slice(0, 1)] }))
+      .sort((a, b) => a.it.added.localeCompare(b.it.added) || b.v - a.v);
+    const limpia = (xs) => xs.map(({ it, motivos }) => ({ it, motivos }));
+    return { serie: limpia(serie), gusto: limpia(conGusto), espera: limpia(espera) };
+  }
+
+  const Logica = { yearsRead, yearSummary, pendingSummary, readDays, STATUSES, norm, today, TITLE_NUM_RE, parseSeriesOrder, seriesIndex, compareInSeries, parseCsv, csvToItems, recomendar };
   if (typeof module !== 'undefined' && module.exports) module.exports = Logica;
   else root.Logica = Logica;
 })(typeof window !== 'undefined' ? window : globalThis);

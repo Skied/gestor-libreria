@@ -781,3 +781,21 @@ details.card .gap { box-shadow: none; padding: 4px 0; }
 .date-wrap { display: flex; gap: 6px; align-items: center; }
 .date-wrap .input { flex: 1; min-width: 0; }
 .date-clear { flex: none; padding: 0 12px; align-self: stretch; }
+
+/* ---------- ¿Qué leo ahora? / ¿A qué juego ahora? ---------- */
+.next-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 18px; max-width: 1100px; }
+.next-card { display: grid; grid-template-rows: auto auto 1fr auto; gap: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 16px; max-width: 420px; }
+.next-kind { font-size: 13px; font-weight: 700; color: var(--accent-text); }
+.next-cover { border: 0; background: none; padding: 0; cursor: pointer; width: 150px; justify-self: center; font: inherit; color: inherit; }
+.next-body { min-width: 0; overflow-wrap: anywhere; }
+.next-body h2 { margin-bottom: 4px; }
+.next-facts { font-size: 13px; }
+.next-body ul { margin: 10px 0; padding-left: 18px; font-size: 14px; }
+.next-desc { margin: 0; font-size: 13px; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.next-actions { display: flex; gap: 8px; }
+@media (max-width: 600px) {
+  .next-card { grid-template-columns: 96px minmax(0, 1fr); grid-template-rows: none; max-width: none; }
+  .next-kind, .next-actions { grid-column: 1 / -1; }
+  .next-cover { width: 96px; align-self: start; }
+  .next-actions .btn { flex: 1; justify-content: center; }
+}

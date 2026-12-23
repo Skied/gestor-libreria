@@ -6,7 +6,7 @@
 (() => {
   'use strict';
   // lógica sin DOM (CSV, series…): está en logica.js para poder probarla (tests/logica.test.js)
-  const { STATUSES, norm, parseSeriesOrder, seriesIndex, compareInSeries, parseCsv, csvToItems, yearsRead, yearSummary, pendingSummary, readDays } = window.Logica;
+  const { STATUSES, norm, parseSeriesOrder, seriesIndex, compareInSeries, parseCsv, csvToItems, yearsRead, yearSummary, pendingSummary, readDays, recomendar } = window.Logica;
 
   // ---------------------------------------------------------------- constantes
   const UI_KEY = 'biblioteca.ui.v1';
@@ -34,6 +34,7 @@
   const SECTIONS = {
     catalogo: { label: 'Catálogo', icon: '<i class="ic ic-grid"></i>' },
     anadir: { label: 'Añadir ítems', icon: '<i class="ic ic-plus"></i>' },
+    siguiente: { label: '¿A qué juego ahora?', icon: '<i class="ic ic-star"></i>' },
     colecciones: { label: 'Colecciones', icon: '<i class="ic ic-folders"></i>' },
     ...stateSections(GAME_STATES),
     prestamos: { label: 'Préstamos', icon: '<i class="ic ic-upload"></i>' },
@@ -42,6 +43,7 @@
   const BOOK_SECTIONS = {
     catalogo: SECTIONS.catalogo,
     anadir: SECTIONS.anadir,
+    siguiente: { ...SECTIONS.siguiente, label: '¿Qué leo ahora?' },
     deseados: { label: 'Deseados', icon: '<i class="ic ic-wand"></i>', wish: true },
     proximos: { label: 'Próximos lanzamientos', icon: '<i class="ic ic-calendar"></i>', upcoming: true },
     ...stateSections(BOOK_STATES),
@@ -224,7 +226,7 @@
 
   // ---------------------------------------------------------------- router
   // #/libros, #/libros/anadir, #/juegos-de-mesa/prestamos… · #/ajustes, #/ajustes/usuarios
-  const sections = { catalogo: renderLibrary, anadir: renderAdd, deseados: renderWishlist, proximos: renderUpcoming, colecciones: renderCollections, prestamos: renderLending, panel: renderDashboard, resumen: renderYearSummary };
+  const sections = { catalogo: renderLibrary, anadir: renderAdd, siguiente: renderNext, deseados: renderWishlist, proximos: renderUpcoming, colecciones: renderCollections, prestamos: renderLending, panel: renderDashboard, resumen: renderYearSummary };
 
   function route() {
     const [first, second] = location.hash.replace(/^#\/?/, '').split('/');
@@ -653,6 +655,72 @@
       <div class="cover-sub">${authorLinks(it)}</div>
       ${ratingLine(it)}
       <div class="cover-meta">${statusPill(it)}</div></div>`;
+
+  // ---------------------------------------------------------------- ¿Qué leo ahora? / ¿A qué juego ahora?
+  // Tres pendientes, cada uno por un motivo distinto (Logica.recomendar). Los descartados
+  // no vuelven a salir hasta que se acaban o se recarga la web.
+  const nextSkipped = new Set();
+  const NEXT_KINDS = { serie: ['ic-books', 'Sigue la serie'], gusto: ['ic-star', 'A tu gusto'], espera: ['ic-clock', 'Lleva esperando'] };
+  function pickNext() {
+    const lists = recomendar(groupItems(), { hoy: today(), disponible: (it) => !activeLoan(it.id) });
+    const choose = () => {
+      const used = new Set(), out = [];
+      // una de cada lista y, si alguna está vacía, se completa con las otras
+      for (const kind of ['serie', 'gusto', 'espera', 'gusto', 'espera', 'serie', 'serie']) {
+        const x = out.length < 3 && lists[kind].find(({ it }) => !used.has(it.id) && !nextSkipped.has(it.id));
+        if (x) { used.add(x.it.id); out.push({ ...x, kind }); }
+      }
+      return out;
+    };
+    let picks = choose();
+    if (!picks.length && nextSkipped.size) { nextSkipped.clear(); picks = choose(); }
+    const total = new Set(Object.values(lists).flat().map((x) => x.it.id)).size;
+    return { picks, more: total > picks.length };
+  }
+  // Calibre-Web antepone «TAGS: … SERIES: … [n]» a la sinopsis: ya se ve en la tarjeta
+  function synopsis(it) {
+    let t = String(it.description || '').trim();
+    if (/^TAGS: /.test(t)) {
+      t = t.slice(6);
+      const tags = (it.genres || []).join(', ');
+      if (tags && t.startsWith(tags)) t = t.slice(tags.length).trim();
+    }
+    return t.replace(/^.{0,200}?SERIES: .{1,120}?\[[\d.]+\]\s*/, '').trim();
+  }
+  function renderNext(root) {
+    const isBook = group() === 'book';
+    const { picks, more } = pickNext();
+    const facts = (it) => [isBook || group() === 'boardgame' ? authorLinks(it) : esc(it.creators),
+      it.length ? `${esc(it.length)} ${isBook ? 'páginas' : group() === 'videogame' ? 'horas' : 'min'}` : '', it.group ? `${esc(it.group)}${it.seriesOrder ? ` nº ${esc(it.seriesOrder)}` : ''}` : ''].filter(Boolean).join(' · ');
+    root.innerHTML = `
+      <div class="page-head"><h1>${sectionsFor(group()).siguiente.label}</h1>
+        ${more && picks.length ? '<button class="btn secondary" type="button" id="nextAll"><i class="ic ic-refresh"></i> Otras propuestas</button>' : ''}</div>
+      ${picks.length ? `<div class="next-list">${picks.map(({ it, motivos, kind }) => `<article class="next-card">
+          <div class="next-kind"><i class="ic ${NEXT_KINDS[kind][0]}"></i> ${NEXT_KINDS[kind][1]}</div>
+          <button type="button" class="next-cover" data-item="${it.id}" aria-label="Ver la ficha de ${esc(it.title)}">${coverHtml(it)}</button>
+          <div class="next-body"><h2>${esc(it.title)}</h2><div class="muted next-facts">${facts(it)}</div>
+            <ul>${motivos.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>
+            ${synopsis(it) ? `<p class="next-desc">${esc(synopsis(it))}</p>` : ''}</div>
+          <div class="next-actions"><button class="btn" type="button" data-next-start="${it.id}"><i class="ic ${isBook ? 'ic-book-open' : 'ic-check'}"></i> Empezar</button>
+            ${more ? `<button class="btn secondary" type="button" data-next-skip="${it.id}">Otro</button>` : ''}</div></article>`).join('')}</div>`
+        : `<div class="card empty"><div class="big"><i class="ic ic-star"></i></div><h2>No hay pendientes que proponer</h2>
+          <p>Aquí salen ${T().plural.toLowerCase()} en estado <b>Pendiente</b> que se puedan empezar ya. <a href="${link('anadir')}">Añadir ${T().plural.toLowerCase()}</a></p></div>`}`;
+    const all = $('#nextAll', root);
+    if (all) all.onclick = () => { picks.forEach(({ it }) => nextSkipped.add(it.id)); renderNext(root); };
+    root.onclick = async (e) => {
+      const start = e.target.closest('[data-next-start]'), skip = e.target.closest('[data-next-skip]'), card = e.target.closest('[data-item]');
+      if (skip) { nextSkipped.add(skip.dataset.nextSkip); renderNext(root); return; }
+      if (card) { openItem(card.dataset.item, picks.map(({ it }) => it.id)); return; }
+      if (!start) return;
+      start.disabled = true;
+      try {
+        const it = item(start.dataset.nextStart);
+        upsert(state.items, await api('PUT', `/items/${it.id}`, isBook ? { readStart: today() } : { status: 'inprogress' }));
+        toast(`«${it.title}» pasa a ${statusNames(group()).inprogress}`);
+        route();
+      } catch (err) { start.disabled = false; }
+    };
+  }
 
   const formatTag = (it) => (it.physical ? '<span class="ftag physical"><i class="ic ic-book"></i> Físico</span>' : '<span class="ftag digital"><i class="ic ic-phone"></i> Digital</span>');
 

@@ -22,6 +22,7 @@ normal, sin instalarse.
 - **Menú superior:** los tres grupos. A la derecha, la rueda ⚙ abre los ajustes (copias de seguridad y usuarios de préstamo, comunes a todos los grupos).
 - **Menú lateral de cada grupo:** Catálogo, Añadir ítems, Colecciones, Préstamos y Panel. Todo lo que se añade en un grupo es de su tipo. En el móvil se abre con el botón **☰** a la izquierda de los grupos.
 - **Colecciones:** cada una pertenece a un grupo y solo contiene ítems de ese tipo. Cada grupo conserva al menos una.
+- **¿Qué leo ahora? / ¿A qué juego ahora?:** en los tres grupos, el menú lateral propone tres pendientes, cada uno por un motivo: *Sigue la serie* (el siguiente de una que ya has empezado), *A tu gusto* (géneros y autores de lo que has terminado, contando más lo reciente y lo bien valorado) y *Lleva esperando* (lo más antiguo de la biblioteca). Dice por qué lo propone. **Empezar** lo pone en marcha (en los libros, con la fecha de hoy) y **Otro** lo cambia. No propone lo prestado, ni series de las que ya estás con un libro o te falta el anterior.
 - **Autores:** al pulsar el nombre de un autor (en la ficha, bajo la portada, en Lista o en Mi librería) se ven todos sus libros en el catálogo, con el filtro «Autor: … ×» para quitarlo. Si hay varios autores separados por comas, cada uno es un enlace. En juegos de mesa y videojuegos funciona igual con el diseñador o la plataforma.
 
 ## Libros
