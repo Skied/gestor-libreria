@@ -46,6 +46,39 @@ class Base(unittest.TestCase):
         return self.db.create_item({"collectionId": self.libros, "title": "Libro", **kw})
 
 
+class TestAutores(Base):
+    def autor(self, creators, **kw):
+        return self.libro(creators=creators, **kw)["creators"]
+
+    def test_un_libro_nuevo_usa_la_forma_que_ya_tienes(self):
+        self.autor("Jennifer L. Armentrout")
+        self.autor("Lucía Cerezo, J.K. Rowling")
+        self.assertEqual(self.autor("JENNIFER L ARMENTROUT"), "Jennifer L. Armentrout")
+        self.assertEqual(self.autor("Lucia  Cerezo, Otra Persona, J. K. Rowling"), "Lucía Cerezo, Otra Persona, J.K. Rowling")
+        self.assertEqual(self.autor("Lucia Cerezo, Lucía Cerezo;"), "Lucía Cerezo")      # sin repetir
+        self.assertEqual(self.autor("Jennifer Armentrout"), "Jennifer Armentrout")        # no se adivina
+        self.assertEqual(self.autor("日向夏"), "日向夏")
+        self.assertEqual(self.autor(""), "")
+
+    def test_no_copia_las_mayusculas(self):
+        self.autor("TRUDI CANAVAN")
+        self.assertEqual(self.autor("Trudi Canavan"), "Trudi Canavan")
+        self.assertEqual(self.autor("TRUDI CANAVAN"), "Trudi Canavan")
+
+    def test_a_mano_se_puede_cambiar_y_las_copias_no_se_tocan(self):
+        a, b = self.libro(creators="J.K. Rowling"), self.libro(creators="J.K. Rowling")
+        self.assertEqual(self.db.update_item(a["id"], {"creators": "J. K. Rowling"})["creators"], "J. K. Rowling")
+        self.db.import_all(json.loads(json.dumps(self.db.state())))
+        self.assertEqual(sorted(i["creators"] for i in self.db.state()["items"]), ["J. K. Rowling", "J.K. Rowling"])
+
+    def test_metadatos_y_juegos(self):
+        self.autor("J.K. Rowling")
+        r = self.db.localize_metadata({"data": {"creators": "J. K. Rowling"}, "from": {}})
+        self.assertEqual(r["data"]["creators"], "J.K. Rowling")
+        juego = self.db.create_item({"collectionId": self.juegos, "title": "X", "creators": "J. K. ROWLING"})
+        self.assertEqual(juego["creators"], "J. K. ROWLING")
+
+
 class TestEstadoDeLectura(Base):
     def test_sale_de_las_fechas(self):
         self.assertEqual(self.libro()["status"], "notbegun")

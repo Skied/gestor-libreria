@@ -498,6 +498,8 @@ class Database:
     def _insert_item(self, conn, data, id_=None, inherit_type=True):
         if inherit_type:  # el tipo lo marca la colección
             data = {**data, "type": self._collection_type(conn, str(data.get("collectionId") or ""))}
+            if data["type"] == "book":  # (al restaurar una copia no se toca nada)
+                data["creators"] = self._own_authors(conn, data.get("creators"))
         it = self.clean_item(data)
         self._collection_type(conn, it["collectionId"])
         it["id"] = id_ or new_id()
@@ -544,6 +546,36 @@ class Database:
             c.execute("DELETE FROM collections WHERE id = ?", (id_,))
 
     # -------------------------------------------------------------- ítems
+    @staticmethod
+    def _own_authors(conn, creators):
+        """Autores de un libro que entra, escritos como ya los tienes si solo cambian mayúsculas,
+        tildes, puntos o espacios. Si tienes varias formas, la más usada (y no la que va en
+        mayúsculas). Los nombres nuevos se quedan como vienen."""
+        names = [n.strip() for n in str(creators or "").split(",") if n.strip()]
+        wanted = {author_key(n) for n in names} - {""}
+        if not wanted:
+            return creators
+        forms = {}
+        for (c,) in conn.execute("SELECT creators FROM items WHERE type = 'book'"):
+            for n in filter(None, map(str.strip, c.split(","))):
+                k = author_key(n)
+                if k in wanted:
+                    forms.setdefault(k, {}).setdefault(n, 0)
+                    forms[k][n] += 1
+        out = {}
+        for n in names:
+            k = author_key(n)
+            own = {f: t for f, t in forms.get(k, {}).items() if not f.isupper() or n.isupper()}
+            out.setdefault(k or n, max(own, key=lambda f: (not f.isupper(), own[f])) if own else n)
+        return ", ".join(out.values())
+
+    def localize_metadata(self, res):
+        """Lo encontrado al buscar metadatos, con tus nombres de autores y de series."""
+        if res["data"].get("creators"):
+            with self.lock:
+                res["data"]["creators"] = self._own_authors(self.conn, res["data"]["creators"])
+        return self.localize_series(res)
+
     def localize_series(self, res):
         """Resultado de la búsqueda de metadatos: si la serie de Hardcover es una de las
         tuyas (mismo id o mismo nombre), se usa tu nombre y el libro heredará su «completa».
@@ -903,6 +935,11 @@ def series_key(name):
     s = unicodedata.normalize("NFD", str(name or ""))
     s = "".join(ch for ch in s if not unicodedata.combining(ch))
     return " ".join(s.lower().split())
+
+
+def author_key(name):
+    """Clave de un autor: sin mayúsculas, tildes, puntos ni espacios («J. K. Rowling» = «JK ROWLING»)."""
+    return re.sub(r"[\W_]+", "", series_key(name))
 
 
 def clean_price(v):
@@ -1722,7 +1759,7 @@ def build_routes(db, start_tasks=False):
     sources = metadata.sources_from_env()
     job = MetadataJob(db, sources)
     route("GET", "/metadata/sources")(lambda body: [{"id": s.id, "name": s.name, "configured": s.configured()} for s in sources])
-    route("POST", "/metadata/lookup")(lambda body: db.localize_series(metadata.lookup(
+    route("POST", "/metadata/lookup")(lambda body: db.localize_metadata(metadata.lookup(
         sources, body.get("isbn", ""), str(body.get("title", ""))[:300], str(body.get("author", ""))[:200], body.get("have") or [])))
     gameupc, bgg = boardgames.sources_from_env(os.environ.get)
     route("GET", "/boardgames/sources")(lambda body: [{"id": s.id, "name": s.name, "configured": s.configured()} for s in (gameupc, bgg)])
