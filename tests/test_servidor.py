@@ -56,6 +56,45 @@ class TestEstadoDeLectura(Base):
     def test_el_estado_enviado_no_cuenta(self):
         self.assertEqual(self.libro(status="completed")["status"], "notbegun")
 
+    def test_leido_sin_fecha(self):
+        it = self.libro(readUndated=True)
+        self.assertEqual((it["status"], it["readEnd"], it["readUndated"]), ("completed", "", True))
+        it = self.db.update_item(it["id"], {"title": "Otro título"})
+        self.assertEqual(it["status"], "completed")
+        it = self.db.update_item(it["id"], {"readEnd": "2020-01-01"})     # si aparece la fecha, manda
+        self.assertEqual((it["status"], it["readUndated"]), ("completed", False))
+
+    def test_releer_y_cancelar(self):
+        it = self.libro(readStart="2025-01-01", readEnd="2025-01-09")
+        previa = [{"start": "2025-01-01", "end": "2025-01-09"}]
+        it = self.db.update_item(it["id"], {"pastReads": previa, "readStart": "2026-12-24", "readEnd": ""})
+        self.assertEqual((it["status"], it["pastReads"]), ("inprogress", previa))
+        cancelada = self.db.update_item(it["id"], {"readStart": ""})
+        self.assertEqual((cancelada["status"], cancelada["readEnd"], cancelada["pastReads"]), ("completed", "2025-01-09", []))
+
+    def test_lecturas_en_orden(self):
+        it = self.libro(readUndated=True, pastReads=[{"start": "", "end": "2024-01-01"}])
+        self.assertEqual((it["readEnd"], it["readUndated"], it["pastReads"]), ("2024-01-01", False, [{"start": "", "end": ""}]))
+        with self.assertRaises(ApiError):
+            self.libro(pastReads=[{"start": "2024-02-01", "end": "2024-01-01"}])
+
+    def test_marcar_varios_y_deshacer(self):
+        a, b, leyendo = self.libro(), self.libro(), self.libro(readStart="2026-01-01")
+        ids = [a["id"], b["id"], leyendo["id"], "no-existe"]
+        r = self.db.mark_read_undated({"ids": ids})["items"]
+        self.assertEqual([(i["id"], i["status"], i["readUndated"]) for i in r], [(a["id"], "completed", True), (b["id"], "completed", True)])
+        r = self.db.mark_read_undated({"ids": ids, "undo": True})["items"]
+        self.assertEqual([i["status"] for i in r], ["notbegun", "notbegun"])
+        self.assertEqual(self.db.get_item(leyendo["id"])["status"], "inprogress")
+
+    def test_la_copia_json_conserva_las_lecturas(self):
+        self.libro(readUndated=True)
+        self.libro(readEnd="2026-01-01", pastReads=[{"start": "", "end": ""}])
+        antes = self.db.state()
+        self.db.import_all(json.loads(json.dumps(antes)))
+        clave = lambda st: sorted((i["status"], i["readEnd"], i["readUndated"], str(i["pastReads"])) for i in st["items"])
+        self.assertEqual(clave(antes), clave(self.db.state()))
+
     def test_abandonado_tiene_prioridad(self):
         it = self.libro(status="abandoned", readStart="2026-01-02", readEnd="2026-02-01")
         self.assertEqual(it["status"], "abandoned")

@@ -41,6 +41,25 @@
     return String(a.publishDate).localeCompare(String(b.publishDate)) || a.title.localeCompare(b.title, 'es', { numeric: true });
   }
 
+  // ---------------------------------------------------------------- lecturas de un libro
+  // La última va en readStart / readEnd (o readUndated: terminada sin saber cuándo) y las
+  // anteriores en pastReads: [{ start, end }]. Aquí, solo las terminadas, de la primera a la última.
+  const lecturas = (it) => [...(it.pastReads || []),
+    ...((it.readEnd || it.readUndated) && it.status !== 'abandoned' ? [{ start: it.readStart, end: it.readEnd }] : [])];
+  // Fecha de la última lectura terminada; '' si no se sabe
+  const ultimaLectura = (it) => lecturas(it).map((l) => l.end || '').sort().pop() || '';
+  /* Filas de la ficha [{ start, end, undated }] → campos del libro, o { error }.
+   * Las vacías no cuentan; solo una puede estar sin terminar, y es la actual. */
+  function componerLecturas(filas) {
+    const l = filas.filter((f) => f.start || f.end || f.undated).map((f) => ({ start: f.start || '', end: f.undated ? '' : f.end || '', undated: !!f.undated }));
+    if (l.some((f) => f.start && f.end && f.end < f.start)) return { error: 'El fin de lectura no puede ser anterior al inicio' };
+    const abiertas = l.filter((f) => !f.end && !f.undated);
+    if (abiertas.length > 1) return { error: 'Solo puede haber una lectura sin terminar: pon el fin de las demás o marca «sin fecha»' };
+    const hechas = l.filter((f) => !abiertas.includes(f)).sort((a, b) => (a.end || a.start).localeCompare(b.end || b.start));
+    const actual = abiertas[0] || hechas.pop() || { start: '', end: '', undated: false };
+    return { readStart: actual.start, readEnd: actual.end, readUndated: actual.undated, pastReads: hechas.map(({ start, end }) => ({ start, end })) };
+  }
+
   // ---------------------------------------------------------------- CSV
   function parseCsv(text) {
     const rows = [];
@@ -91,18 +110,21 @@
       const added = iso(get(r, 'added', 'fecha_alta'));  // (exportación propia: mismas columnas en camelCase)
       const status = yes(get(r, 'abandoned', 'abandonado')) ? 'abandoned' : statusMap[norm(get(r, 'status', 'estado')).trim()] || 'notbegun';
       let readStart = iso(get(r, 'read_start', 'readstart', 'began', 'inicio_lectura'));
-      let readEnd = iso(get(r, 'read_end', 'readend', 'completed', 'fin_lectura'));
+      let readUndated = false;
+      // relecturas (solo en la exportación propia): «inicio/fin; inicio/fin», con el hueco vacío si no hay fecha
+      const pastReads = get(r, 'past_reads', 'pastreads').split(';').filter((x) => x.includes('/'))
+        .map((x) => { const [a, b] = x.split('/'); return { start: iso(a), end: iso(b) }; });
+      const readEnd = iso(get(r, 'read_end', 'readend', 'completed', 'fin_lectura'));
       if (type === 'book' || (type === '' && defaultType === 'book')) {
-        // El estado de los libros sale de las fechas: si el CSV dice «completado» o
-        // «en curso» sin fecha, se usa la fecha de alta para no perder el estado.
-        const fallback = added || today();
-        if (status === 'completed' && !readEnd) readEnd = readStart && readStart > fallback ? readStart : fallback;
-        if (status === 'inprogress' && !readStart && !readEnd) readStart = fallback;
+        // El estado de los libros sale de las fechas: un «completado» sin fecha de fin es
+        // «leído, sin fecha»; un «en curso» sin inicio toma la fecha de alta.
+        readUndated = !readEnd && (status === 'completed' || yes(get(r, 'read_undated', 'readundated')));
+        if (status === 'inprogress' && !readStart && !readEnd) readStart = added || today();
       }
       const review = get(r, 'review', 'resena');
       return {
       type,
-      bookState: status === 'abandoned' ? 'abandoned' : readEnd ? 'completed' : readStart ? 'inprogress' : 'notbegun',
+      bookState: status === 'abandoned' ? 'abandoned' : readEnd || readUndated ? 'completed' : readStart ? 'inprogress' : 'notbegun',
       added,
       title: get(r, 'title', 'titulo'),
       creators: get(r, 'creators', 'author', 'authors', 'autor'),
@@ -124,6 +146,8 @@
       status,
       readStart,
       readEnd,
+      readUndated,
+      pastReads,
       // solo si el CSV trae la columna: si no, cada libro hereda el valor de su serie
       ...(hasSeriesCol ? { seriesComplete: ((v) => (!v.trim() || /^(-1|null|desconocid[oa]|unknown)$/i.test(v.trim()) ? null : yes(v)))(get(r, ...seriesCols)) } : {}),
       seriesOrder: (() => { const o = parseSeriesOrder(get(r, 'series_order', 'seriesorder', 'orden_serie', 'numero_serie')); return o === null ? '' : o; })(),
@@ -160,7 +184,10 @@
     return d >= 1 ? Math.round(d) : 0;
   };
   // Años con algún libro terminado, del más antiguo al más reciente
-  const finishedIn = (items, year = '') => items.filter((it) => it.readEnd && it.status !== 'abandoned' && it.readEnd.startsWith(year));
+  // Una entrada por lectura terminada con fecha (las relecturas cuentan cada una en la suya).
+  // `year` puede ser también un mes: '2026-12'
+  const finishedIn = (items, year = '') => items.flatMap((it) => lecturas(it).filter((l) => l.end && l.end.startsWith(year))
+    .map((l) => ({ ...it, readStart: l.start, readEnd: l.end })));
   const yearsRead = (items) => [...new Set(finishedIn(items).map((it) => it.readEnd.slice(0, 4)))].sort();
   /* Resumen de los libros terminados en un año. Se calcula al vuelo: si en enero apuntas
    * uno que acabaste en diciembre, el resumen ya lo cuenta. */
@@ -184,7 +211,7 @@
       authors: ranking(books.flatMap((it) => String(it.creators || '').split(',').map((s) => s.trim())), 5),
       genres: ranking(books.flatMap((it) => it.genres || []).filter((g) => norm(g) !== 'translated'), 6),   // lo pone el traductor de EPUB
       series: ranking(books.map((it) => it.group || ''), 5),
-      favourites: books.filter((it) => it.rating >= 4).sort((a, b) => b.rating - a.rating).slice(0, 6),
+      favourites: books.filter((it, i) => it.rating >= 4 && books.findIndex((x) => x === it || (it.id && x.id === it.id)) === i).sort((a, b) => b.rating - a.rating).slice(0, 6),
     };
   }
   // Año cuyo resumen toca enseñar al abrir la app: el anterior, una vez, en enero o febrero
@@ -207,21 +234,24 @@
     const cuantos = (n) => `${n} ${items[0].type === 'book' ? 'libro' : 'juego'}${n === 1 ? '' : 's'}`;
     const generos = (it) => [...new Set((it.genres || []).map(norm))].filter((g) => !SIN_GENERO.has(g));
     const obra = (it) => nameKey(it.title) + '|' + nameKey(autores(it)[0]);
-    const hechos = items.filter((it) => it.status === 'completed');
+    // lo que se está releyendo también está terminado
+    const hecho = (it) => it.status === 'completed' || (it.status === 'inprogress' && lecturas(it).length > 0);
+    const hechos = items.filter(hecho);
     const obrasHechas = new Set(hechos.map(obra));
 
     // gusto: qué parte de cada género de la biblioteca se ha terminado (así no gana siempre el más común)
     const dias = (f) => Math.max(0, (Date.parse(hoy) - Date.parse(f)) / 864e5);
     const peso = (it) => {
       if (it.status === 'abandoned') return -0.7;
-      if (it.status === 'inprogress') return 0.6;
-      if (it.status !== 'completed') return 0;
+      if (!hecho(it)) return it.status === 'inprogress' ? 0.6 : 0;
       const nota = +it.rating ? (it.rating - 2.5) / 1.7 : 1;
-      return nota * (it.readEnd ? 0.35 + 0.65 * Math.exp(-dias(it.readEnd) / 180) : 1);
+      const fin = ultimaLectura(it);
+      // cuenta más lo reciente; un libro sin fecha es de hace tiempo, y los juegos no tienen fecha
+      return nota * (fin ? 0.35 + 0.65 * Math.exp(-dias(fin) / 180) : it.type === 'book' ? 0.35 : 1);
     };
     const porGenero = {}, porAutor = {};
     for (const it of items) {
-      const w = peso(it), fin = it.status === 'completed' ? 1 : 0;
+      const w = peso(it), fin = hecho(it) ? 1 : 0;
       for (const g of generos(it)) { const x = (porGenero[g] ||= { w: 0, hay: 0, fin: 0 }); x.w += w; x.hay++; x.fin += fin; }
       for (const a of autores(it)) { const x = (porAutor[nameKey(a)] ||= { w: 0, fin: 0 }); x.w += w; x.fin += fin; }
     }
@@ -248,8 +278,8 @@
       else if (it.status === 'notbegun' && !obrasHechas.has(obra(it))) sueltos.push(it);
     }
     for (const lista of series.values()) {
-      if (lista.some((it) => it.status === 'inprogress' || it.status === 'abandoned')) continue;
-      const leidos = lista.filter((it) => it.status === 'completed');
+      if (lista.some((it) => (it.status === 'inprogress' && !hecho(it)) || it.status === 'abandoned')) continue;
+      const leidos = lista.filter(hecho);
       const nums = leidos.map(seriesIndex).filter((n) => n !== null);
       const quedan = lista.filter((it) => it.status === 'notbegun' && !obrasHechas.has(obra(it)) && !nums.includes(seriesIndex(it))).sort(compareInSeries);
       if (!quedan.length) continue;
@@ -261,7 +291,7 @@
       const tope = nums.length ? Math.max(...nums) : null;
       const it = (tope !== null && quedan.find((x) => seriesIndex(x) > tope)) || quedan[0];
       if (tope !== null && seriesIndex(it) - tope > 1) continue;   // falta alguno por medio
-      const ultimo = leidos.map((x) => x.readEnd || '').sort().pop();
+      const ultimo = leidos.map(ultimaLectura).sort().pop();
       siguientes.push({ it, ultimo, n: leidos.length,
         motivos: [`Has terminado ${cuantos(leidos.length)} de «${it.group}»${ultimo ? `; el último, el ${fecha(ultimo)}` : ''}`] });
     }
@@ -275,7 +305,7 @@
     return { serie: limpia(serie), gusto: limpia(conGusto), espera: limpia(espera) };
   }
 
-  const Logica = { yearsRead, yearSummary, pendingSummary, readDays, STATUSES, norm, today, TITLE_NUM_RE, parseSeriesOrder, seriesIndex, compareInSeries, parseCsv, csvToItems, recomendar };
+  const Logica = { lecturas, componerLecturas, finishedIn, yearsRead, yearSummary, pendingSummary, readDays, STATUSES, norm, today, TITLE_NUM_RE, parseSeriesOrder, seriesIndex, compareInSeries, parseCsv, csvToItems, recomendar };
   if (typeof module !== 'undefined' && module.exports) module.exports = Logica;
   else root.Logica = Logica;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -93,6 +93,8 @@ CREATE TABLE IF NOT EXISTS items (
   wish_priority TEXT NOT NULL DEFAULT '',
   price         TEXT NOT NULL DEFAULT '',
   release_date  TEXT NOT NULL DEFAULT '',
+  read_undated  INTEGER NOT NULL DEFAULT 0,    -- 1 = leído, pero no se sabe cuándo se terminó
+  past_reads    TEXT NOT NULL DEFAULT '[]',    -- lecturas anteriores a la actual: [{start, end}]
   calibre_id    TEXT NOT NULL DEFAULT ''   -- id del libro en Calibre-Web (si vino de allí)
 );
 -- libros de Calibre-Web que no quieres que se vuelvan a proponer
@@ -157,6 +159,9 @@ ITEM_COLS = {
     "notes": "notes", "copies": "copies", "group": "grp", "added": "added",
     # solo libros: fechas de lectura (de ellas sale el estado) y serie completa
     "readStart": "read_start", "readEnd": "read_end", "seriesComplete": "series_complete",
+    # solo libros: read_start/read_end son la última lectura; aquí, si se terminó sin saber
+    # cuándo, y las anteriores (relecturas), como lista de {start, end} con '' si no hay fecha
+    "readUndated": "read_undated", "pastReads": "past_reads",
     # solo libros: 1 = físico (se puede prestar), 0 = digital (por defecto)
     "physical": "physical",
     # solo libros: posición dentro de la serie (0, 0.5, 8.5…; máx. 3 cifras)
@@ -218,7 +223,8 @@ class Database:
         if item_cols and "series_order" not in item_cols:
             self.conn.execute("ALTER TABLE items ADD COLUMN series_order TEXT NOT NULL DEFAULT ''")
         for col, ddl in (("calibre_id", "TEXT NOT NULL DEFAULT ''"), ("owned", "INTEGER NOT NULL DEFAULT 1"), ("wish_priority", "TEXT NOT NULL DEFAULT ''"),
-                         ("price", "TEXT NOT NULL DEFAULT ''"), ("release_date", "TEXT NOT NULL DEFAULT ''")):
+                         ("price", "TEXT NOT NULL DEFAULT ''"), ("release_date", "TEXT NOT NULL DEFAULT ''"),
+                         ("read_undated", "INTEGER NOT NULL DEFAULT 0"), ("past_reads", "TEXT NOT NULL DEFAULT '[]'")):
             if item_cols and col not in item_cols:
                 self.conn.execute(f"ALTER TABLE items ADD COLUMN {col} {ddl}")
         if item_cols and "book_kind" not in item_cols:
@@ -343,7 +349,7 @@ class Database:
     @staticmethod
     def row_to(row, cols):
         out = {k: row[c] for k, c in cols.items()}
-        for k in ("tags", "genres"):
+        for k in ("tags", "genres", "pastReads"):
             if k in out:
                 out[k] = json.loads(out[k] or "[]")
         if "series_live" in row.keys():
@@ -351,7 +357,7 @@ class Database:
         if "seriesComplete" in out:   # 1 completa, 0 incompleta, -1 desconocido (None)
             v = out["seriesComplete"]
             out["seriesComplete"] = None if v is None or v < 0 else bool(v)
-        for k in ("physical", "owned"):
+        for k in ("physical", "owned", "readUndated"):
             if k in out:
                 out[k] = bool(out[k])
         if out.get("patronId") is None and "patronId" in out:
@@ -419,15 +425,13 @@ class Database:
             raise ApiError(HTTPStatus.BAD_REQUEST, "Valoración o copias no válidas")
         text = lambda k, n=500: str(it.get(k) or "").strip()[:n]
         status, read_start, read_end, series_complete, physical, series_order = it["status"], "", "", 0, 0, ""
-        book_kind = ""
+        book_kind, read_undated, past_reads = "", 0, []
         owned, wish_priority, price, release_date = 1, "", "", ""
         if it["type"] == "book":
             # Libros: solo se guarda «abandonado»; el resto sale de las fechas de lectura.
-            read_start, read_end = opt_date(it.get("readStart")), opt_date(it.get("readEnd"))
-            if read_start and read_end and read_end < read_start:
-                raise ApiError(HTTPStatus.BAD_REQUEST, "La fecha de fin de lectura es anterior a la de inicio")
+            read_start, read_end, read_undated, past_reads = clean_readings(it, status == "abandoned")
             if status != "abandoned":
-                status = "completed" if read_end else "inprogress" if read_start else "notbegun"
+                status = "completed" if read_end or read_undated else "inprogress" if read_start else "notbegun"
             series_complete = series_state(it.get("seriesComplete"))
             physical = 1 if truthy(it.get("physical")) else 0
             book_kind = it.get("bookKind") or "novel"
@@ -450,6 +454,7 @@ class Database:
             "status": status, "rating": rating, "notes": text("notes", 5000), "copies": copies,
             "group": text("group"), "added": text("added", 40) or date.today().isoformat(),
             "readStart": read_start, "readEnd": read_end, "seriesComplete": series_complete,
+            "readUndated": read_undated, "pastReads": json.dumps(past_reads),
             "physical": physical, "seriesOrder": series_order, "bookKind": book_kind,
             "owned": owned, "wishPriority": wish_priority, "price": price, "releaseDate": release_date,
             "calibreId": text("calibreId", 200),
@@ -682,6 +687,20 @@ class Database:
             self._sync_series(c, {**it, "id": id_}, "seriesComplete" in data)
             self._link_series(c, it, data)
         return self.get_item(id_)
+
+    def mark_read_undated(self, data):
+        """Marca de golpe libros pendientes como «leídos, sin fecha». Con `undo`, los devuelve a
+        pendientes. Los que ya no estén en el estado de partida se dejan como están."""
+        ids = data.get("ids")
+        if not isinstance(ids, list) or not ids:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Se esperaba una lista de libros")
+        where, new = (("status = 'completed' AND read_undated = 1 AND read_start = '' AND past_reads = '[]'", ("notbegun", 0))
+                      if truthy(data.get("undo")) else ("status = 'notbegun'", ("completed", 1)))
+        with self.tx() as c:
+            done = [i for i in map(str, ids)
+                    if c.execute(f"UPDATE items SET status = ?, read_undated = ? WHERE id = ? AND type = 'book' AND owned = 1 AND {where}",
+                                 (*new, i)).rowcount]
+        return {"items": [self.get_item(i) for i in done]}
 
     def delete_item(self, id_):
         with self.tx() as c:
@@ -923,6 +942,30 @@ def opt_date(v, strict=True):
         if strict:
             raise ApiError(HTTPStatus.BAD_REQUEST, f"Fecha no válida: {s!r}")
         return ""
+
+
+def clean_readings(it, abandoned=False):
+    """Lecturas de un libro → (inicio, fin, sin fecha, anteriores). Las anteriores están siempre
+    terminadas y van en orden (las que no tienen fecha, primero). Si no hay lectura actual, o es más
+    antigua que una anterior, pasa a serlo la última terminada: así, quitar una relectura a medias
+    devuelve el libro a «leído»."""
+    past = it.get("pastReads") or []
+    if not isinstance(past, list) or not all(isinstance(p, dict) for p in past):
+        raise ApiError(HTTPStatus.BAD_REQUEST, "Lecturas anteriores no válidas")
+    past = [(opt_date(p.get("start")), opt_date(p.get("end"))) for p in past][:100]
+    start, end = opt_date(it.get("readStart")), opt_date(it.get("readEnd"))
+    if any(s and e and e < s for s, e in [*past, (start, end)]):
+        raise ApiError(HTTPStatus.BAD_REQUEST, "La fecha de fin de lectura es anterior a la de inicio")
+    undated = not end and truthy(it.get("readUndated"))
+    order = lambda r: r[1] or r[0]
+    past.sort(key=order)
+    if past and not abandoned:
+        if end or undated:
+            past = sorted([*past, (start, end)], key=order)
+        if end or undated or not start:
+            start, end = past.pop()
+            undated = not end
+    return start, end, int(undated), [{"start": s, "end": e} for s, e in past]
 
 
 def valid_date(v):
@@ -1664,6 +1707,7 @@ def build_routes(db, start_tasks=False):
     route("PUT", "/collections/(?P<id>[\\w-]+)")(lambda body, id: db.update_collection(id, body))
     route("DELETE", "/collections/(?P<id>[\\w-]+)")(lambda body, id: db.delete_collection(id))
     route("POST", "/items")(lambda body: db.create_item(body))
+    route("POST", "/items/read-undated")(lambda body: db.mark_read_undated(body))
     route("POST", "/items/bulk")(lambda body: db.create_items_bulk(body))
     route("PUT", "/items/(?P<id>[\\w-]+)")(lambda body, id: db.update_item(id, body))
     route("DELETE", "/items/(?P<id>[\\w-]+)")(lambda body, id: db.delete_item(id))

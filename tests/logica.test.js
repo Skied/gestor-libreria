@@ -41,9 +41,9 @@ test('Libib: columnas, autor, ISBN, etiquetas y reseña', () => {
   assert.deepEqual([it.readStart, it.readEnd, it.bookState], ['2025-06-02', '2025-07-15', 'completed']);
 });
 
-test('Libib: estados sin fechas toman la fecha de alta', () => {
+test('Libib: «completado» sin fecha es leído sin fecha; «en curso» toma la de alta', () => {
   const items = porTitulo(L.csvToItems(L.parseCsv(LIBIB), 'book'));
-  assert.deepEqual([items['Leído sin fechas'].readEnd, items['Leído sin fechas'].bookState], ['2024-03-05', 'completed']);
+  assert.deepEqual([items['Leído sin fechas'].readEnd, items['Leído sin fechas'].readUndated, items['Leído sin fechas'].bookState], ['', true, 'completed']);
   assert.deepEqual([items['En curso sin fecha'].readStart, items['En curso sin fecha'].bookState], ['2024-04-01', 'inprogress']);
   assert.equal(items.Abandonado.bookState, 'abandoned');
 });
@@ -211,4 +211,38 @@ test('recomendar: lo que más espera primero, sin prestados ni ya leídos; en vi
   const v = (id, x) => pend(id, { type: 'videogame', creators: 'Nintendo Switch', ...x });
   assert.deepEqual(L.recomendar([v('a', { status: 'completed' }), v('b')]).gusto, []);
   assert.deepEqual(L.recomendar([]), { serie: [], gusto: [], espera: [] });
+});
+
+// ---- lecturas: sin fecha y relecturas
+test('las relecturas cuentan cada una en su año; las que no tienen fecha, en ninguno', () => {
+  const it = { ...acabado('Dune', { readEnd: '2026-03-10', rating: 5 }), pastReads: [{ start: '', end: '' }, { start: '2025-01-01', end: '2025-01-09' }, { start: '', end: '2026-01-05' }] };
+  assert.equal(L.lecturas(it).length, 4);
+  assert.deepEqual(L.yearsRead([it]), ['2025', '2026']);
+  const s = L.yearSummary([it], '2026');
+  assert.deepEqual([s.books.length, s.previous, s.favourites.length], [2, 1, 1]);
+  // mientras se relee, las lecturas anteriores siguen contando
+  assert.equal(L.finishedIn([{ ...it, status: 'inprogress', readEnd: '' }], '2026').length, 1);
+  assert.deepEqual(L.yearsRead([acabado('x', { readEnd: '', readUndated: true })]), []);
+});
+
+test('componerLecturas: la abierta o la más reciente es la actual', () => {
+  const f = (start, end, undated = false) => ({ start, end, undated });
+  assert.deepEqual(L.componerLecturas([f('', '')]), { readStart: '', readEnd: '', readUndated: false, pastReads: [] });
+  assert.deepEqual(L.componerLecturas([f('2026-12-24', ''), f('', '', true)]), { readStart: '2026-12-24', readEnd: '', readUndated: false, pastReads: [{ start: '', end: '' }] });
+  assert.deepEqual(L.componerLecturas([f('', '2026-02-01'), f('', '2020-02-01'), f('', '', true)]),
+    { readStart: '', readEnd: '2026-02-01', readUndated: false, pastReads: [{ start: '', end: '' }, { start: '', end: '2020-02-01' }] });
+  assert.ok(L.componerLecturas([f('2026-01-01', ''), f('2026-02-01', '')]).error);
+  assert.ok(L.componerLecturas([f('2026-01-05', '2026-01-01')]).error);
+});
+
+test('recomendar: un leído sin fecha hace avanzar su serie, y releer uno no la bloquea', () => {
+  const s = (id, n, x) => pend(id, { group: 'Saga', seriesOrder: n, ...x });
+  assert.deepEqual(ids(L.recomendar([s('uno', '1', { status: 'completed', readUndated: true }), s('dos', '2')]).serie), ['dos']);
+  assert.deepEqual(ids(L.recomendar([s('uno', '1', { status: 'inprogress', readStart: '2026-12-01', pastReads: [{ start: '', end: '' }] }), s('dos', '2')]).serie), ['dos']);
+});
+
+test('CSV propio: conserva las lecturas sin fecha y las relecturas', () => {
+  const [a, b] = L.csvToItems(L.parseCsv('type,title,status,readStart,readEnd,readUndated,pastReads\nbook,A,completed,,,true,\nbook,B,completed,,2026-01-02,false,"/; 2020-01-01/2020-02-01"'), 'book');
+  assert.deepEqual([a.readUndated, a.readEnd, a.pastReads], [true, '', []]);
+  assert.deepEqual([b.readUndated, b.pastReads], [false, [{ start: '', end: '' }, { start: '2020-01-01', end: '2020-02-01' }]]);
 });
